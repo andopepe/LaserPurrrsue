@@ -1,0 +1,58 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ---------- Python ----------
+      - name: Set up Python
+        if: ${{ hashFiles('**/*.py') != '' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python lint (ruff)
+        if: ${{ hashFiles('**/*.py') != '' }}
+        run: |
+          pip install ruff
+          ruff check .
+
+      # ---------- Node / Web ----------
+      - name: Set up Node
+        if: ${{ hashFiles('**/package.json') != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Node lint (eslint if present)
+        if: ${{ hashFiles('**/package.json') != '' }}
+        run: |
+          if [ -f package.json ]; then
+            npm install
+            if npx --yes eslint -v >/dev/null 2>&1; then
+              npx eslint .
+            fi
+          fi
+
+      # ---------- YAML ----------
+      - name: YAML lint
+        if: ${{ hashFiles('**/*.yml') != '' || hashFiles('**/*.yaml') != '' }}
+        run: |
+          pip install yamllint
+          yamllint .
+
+      # ---------- Markdown ----------
+      - name: Markdown lint
+        if: ${{ hashFiles('**/*.md') != '' }}
+        run: |
+          npm install -g markdownlint-cli
+          markdownlint "**/*.md"

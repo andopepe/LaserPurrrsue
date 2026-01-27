@@ -1,0 +1,52 @@
+# Normalize line endings for text files
+* text=auto
+
+# Force LF for code
+*.py     text eol=lf
+*.js     text eol=lf
+*.ts     text eol=lf
+*.java   text eol=lf
+*.kt     text eol=lf
+*.cs     text eol=lf
+*.cpp    text eol=lf
+*.c      text eol=lf
+*.h      text eol=lf
+*.hpp    text eol=lf
+*.sh     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.md     text eol=lf
+*.json   text eol=lf
+*.xml    text eol=lf
+*.gradle text eol=lf
+
+# Windows scripts keep CRLF
+*.bat    text eol=crlf
+*.ps1    text eol=crlf
+
+# Binary files (never modify line endings)
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+
+# CAD and 3D files
+*.stl  binary
+*.step binary
+*.stp  binary
+*.sldprt binary
+*.sldasm binary
+
+# Archives
+*.zip  binary
+*.tar  binary
+*.gz   binary
+
+# Firmware and compiled outputs
+*.hex  binary
+*.bin  binary
+*.elf  binary
+
+# PDFs and docs
+*.pdf  binary
