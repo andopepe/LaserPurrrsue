@@ -1,0 +1,13 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Your app theme (reference THIS from the manifest) -->
+    <style name="Theme.LaserPurrrsue" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Optional: tweak colors/elevation/etc. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <!-- If you’re fully Compose, you can leave this minimal. -->
+        <item name="android:forceDarkAllowed">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+</resources>
