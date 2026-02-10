@@ -2,7 +2,7 @@
 name: Design decision
 about: Record an architectural or design decision
 title: "[DECISION] "
-labels: design
+labels: DECISION
 assignees: ""
 ---
 
