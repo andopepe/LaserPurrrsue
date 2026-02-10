@@ -1,0 +1,91 @@
+name: Decision Issues to Docs
+
+on:
+  issues:
+    types: [labeled, unlabeled, edited]
+
+permissions:
+  contents: write
+
+jobs:
+  sync-decision-doc:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure decisions folder exists
+        run: |
+          mkdir -p docs/architecture/decisions
+
+      - name: Create or update decision doc when DECISION label is present
+        if: contains(github.event.issue.labels.*.name, 'DECISION')
+        run: |
+          ISSUE_NUMBER="${{ github.event.issue.number }}"
+          ISSUE_TITLE="${{ github.event.issue.title }}"
+          ISSUE_BODY="${{ github.event.issue.body }}"
+          ISSUE_URL="${{ github.event.issue.html_url }}"
+          UPDATED_AT="${{ github.event.issue.updated_at }}"
+
+          FILE_PATH="docs/architecture/decisions/decision-${ISSUE_NUMBER}.md"
+
+          {
+            echo "# ${ISSUE_TITLE}"
+            echo ""
+            echo "Source: ${ISSUE_URL}"
+            echo ""
+            echo "Last synced: ${UPDATED_AT}"
+            echo ""
+            echo "## Issue content"
+            echo ""
+            printf "%s\n" "${ISSUE_BODY}"
+            echo ""
+          } > "${FILE_PATH}"
+
+      - name: Delete decision doc when DECISION label is removed
+        if: github.event.action == 'unlabeled' && github.event.label.name == 'DECISION'
+        run: |
+          ISSUE_NUMBER="${{ github.event.issue.number }}"
+          FILE_PATH="docs/architecture/decisions/decision-${ISSUE_NUMBER}.md"
+          if [ -f "${FILE_PATH}" ]; then
+            rm "${FILE_PATH}"
+          fi
+
+      - name: Rebuild DECISIONS index
+        run: |
+          INDEX_PATH="docs/architecture/decisions/DECISIONS.md"
+
+          {
+            echo "# Decisions"
+            echo ""
+            echo "This page is auto generated from issues labeled DECISION."
+            echo ""
+            echo "## Index"
+            echo ""
+          } > "${INDEX_PATH}"
+
+          if ls docs/architecture/decisions/decision-*.md 1> /dev/null 2>&1; then
+            for f in $(ls docs/architecture/decisions/decision-*.md | sort -t- -k2,2n -r); do
+              num=$(echo "$f" | sed -E 's/.*decision-([0-9]+)\.md/\1/')
+              title=$(grep -m 1 '^# ' "$f" | sed 's/^# //')
+              echo "* [#${num} ${title}](decision-${num}.md)" >> "${INDEX_PATH}"
+            done
+          else
+            echo "* No decisions yet." >> "${INDEX_PATH}"
+          fi
+
+      - name: Commit and push changes
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+
+          git add docs/architecture/decisions
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git commit -m "Sync decision docs for issue #${{ github.event.issue.number }}"
+          git push
