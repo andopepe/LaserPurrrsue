@@ -2,7 +2,7 @@
 
 Source: https://github.com/andopepe/LaserPurrrsue/issues/11
 
-Last synced: 2026-02-10T21:00:02Z
+Last synced: 2026-02-17T20:45:24Z
 
 ## Issue content
 
@@ -16,7 +16,7 @@ It will also update it if the issue is updated/removed
 What situation led to this decision.
 
 Standardizing our decisions using the templates and making sure the repo docs are maintained
-
+Edit Issue test
 
 ## Options considered
 
