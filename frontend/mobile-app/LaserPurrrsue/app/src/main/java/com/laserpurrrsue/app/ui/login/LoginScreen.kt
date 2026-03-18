@@ -1,107 +1,165 @@
 package com.laserpurrrsue.app.ui.login
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.laserpurrrsue.app.auth.AuthStore
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 
 @Composable
 fun LoginScreen(
-    onLogin: () -> Unit,
-    onSignUp: () -> Unit,
-    modifier: Modifier = Modifier
+    onLogin: (email: String, password: String) -> Boolean,
+    onGoToSignUp: () -> Unit,
+    onForgotPassword: () -> Unit
 ) {
-    val context = LocalContext.current
-    val auth = remember { AuthStore(context) }
-
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var formError by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("Log in", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(16.dp))
+    Scaffold { pad ->
+        Box(
+            modifier = Modifier
+                .padding(pad)
+                .fillMaxSize()
+        ) {
+            fun validate(): String? {
+                val trimmedEmail = email.trim()
+                if (trimmedEmail.isEmpty()) return "Email is required."
+                if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) return "Enter a valid email address."
+                if (password.isBlank()) return "Password is required."
+                return null
+            }
 
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+            val currentError = validate()
 
-        Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    .verticalScroll(rememberScrollState())
+                    .align(Alignment.Center),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "LaserPurrrsue",
+                    style = MaterialTheme.typography.headlineMedium,
+                    textAlign = TextAlign.Center
+                )
 
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+                Text(
+                    text = "Welcome back",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
 
-        Spacer(Modifier.height(20.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = {
+                                email = it
+                                formError = null
+                            },
+                            label = { Text("Email") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-        Button(
-            onClick = {
-                attemptLogin(
-                    email, password,
-                    onError = { err ->
-                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-                    },
-                    onOk = {
-                        if (auth.validate(email, password)) {
-                            onLogin()
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                formError = null
+                            },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) {
+                                androidx.compose.ui.text.input.VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (formError != null) {
+                            Text(
+                                text = formError!!,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else if (currentError != null && (email.isNotBlank() || password.isNotBlank())) {
+                            Text(
+                                text = currentError,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         } else {
-                            Toast.makeText(context, "Invalid email or password", Toast.LENGTH_SHORT).show()
+                            Text(
+                                text = "Use your account email and password.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        TextButton(
+                            onClick = onForgotPassword,
+                            enabled = true
+                        ) {
+                            Text("Forgot password?")
+                        }
+
+                        Button(
+                            onClick = {
+                                val ok = onLogin(email.trim(), password)
+                                if (!ok) {
+                                    formError = "Invalid email/password."
+                                } else {
+                                    formError = null
+                                }
+                            },
+                            enabled = validate() == null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Login")
                         }
                     }
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Log in") }
+                }
 
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onSignUp) {
-            Text("New here? Create an account")
+                TextButton(onClick = onGoToSignUp) {
+                    Text("Don't have an account? Sign Up")
+                }
+            }
         }
-    }
-}
-
-private fun attemptLogin(
-    email: String,
-    password: String,
-    onError: (String) -> Unit,
-    onOk: () -> Unit
-) {
-    when {
-        !email.contains("@") -> onError("Please enter a valid email")
-        password.isBlank() -> onError("Please enter your password")
-        else -> onOk()
     }
 }

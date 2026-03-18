@@ -1,68 +1,143 @@
 package com.laserpurrrsue.app.nav
 
-import android.widget.Toast
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.navigation.NavHostController
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.laserpurrrsue.app.DeviceLink
+import com.laserpurrrsue.app.auth.AuthStore
+import com.laserpurrrsue.app.device.DevicePrefs
+import com.laserpurrrsue.app.ui.control.ControlScreen
+import com.laserpurrrsue.app.ui.home.HomeDashboardScreen
+import com.laserpurrrsue.app.ui.link.LinkDeviceScreen
 import com.laserpurrrsue.app.ui.login.LoginScreen
+import com.laserpurrrsue.app.ui.forgot.ForgotPasswordScreen
+import com.laserpurrrsue.app.ui.recordings.RecordingsScreen
+import com.laserpurrrsue.app.ui.recordings.RecordingItem
 import com.laserpurrrsue.app.ui.signup.SignUpScreen
-import androidx.compose.ui.platform.LocalContext
+
+private object Routes {
+    const val LOGIN = "login"
+    const val SIGNUP = "signup"
+    const val FORGOT_PASSWORD = "forgot_password"
+    const val LINK = "link"
+    const val HOME = "home"
+    const val CONTROL = "control"
+    const val RECORDINGS = "recordings"
+}
 
 @Composable
-fun AppNav(
-    navController: NavHostController = rememberNavController()
-) {
-    NavHost(navController = navController, startDestination = "login") {
+fun AppNav() {
+    val navController = rememberNavController()
+    val ctx = LocalContext.current
 
-        composable("login") {
-            val ctx = LocalContext.current
+    val auth = remember { AuthStore(ctx) }
+    val devicePrefs = remember { DevicePrefs(ctx) }
+    val deviceLink = remember { DeviceLink() }
+
+    val start = when {
+        !auth.isLoggedIn() -> Routes.LOGIN
+        !devicePrefs.isLinked() -> Routes.LINK
+        else -> Routes.HOME
+    }
+
+    NavHost(navController = navController, startDestination = start) {
+
+        composable(Routes.LOGIN) {
             LoginScreen(
-                onLogin = {
-                    Toast.makeText(ctx, "Logged in!", Toast.LENGTH_SHORT).show()
-                    navController.navigate("home") {
-                        popUpTo("login") { inclusive = true }
+                onLogin = { email, password ->
+                    val ok = auth.validate(email, password)
+                    if (ok) {
+                        auth.setLoggedIn(true)
+                        val next = if (devicePrefs.isLinked()) Routes.HOME else Routes.LINK
+                        navController.navigate(next) {
+                            popUpTo(Routes.LOGIN) { inclusive = true }
+                        }
                     }
+                    ok
                 },
-                onSignUp = { navController.navigate("signup") }
+                onGoToSignUp = { navController.navigate(Routes.SIGNUP) },
+                onForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) }
             )
         }
 
-        composable("signup") {
-            val ctx = LocalContext.current
+        composable(Routes.FORGOT_PASSWORD) {
+            ForgotPasswordScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.SIGNUP) {
             SignUpScreen(
-                onSubmit = { _, email, _ ->
-                    Toast.makeText(ctx, "Account created for $email", Toast.LENGTH_SHORT).show()
+                onSubmit = { email, password ->
+                    auth.saveUser(email, password)
+                    auth.setLoggedIn(true)
+                    navController.navigate(Routes.LINK) {
+                        popUpTo(Routes.SIGNUP) { inclusive = true }
+                    }
                 },
                 onAlreadyHaveAccount = { navController.popBackStack() }
             )
         }
 
-        composable("home") { HomeScreen() }
-    }
-}
+        composable(Routes.LINK) {
+            LinkDeviceScreen(
+                defaultRtsp = devicePrefs.rtspUrl().ifBlank { "rtsp://192.168.1.50:8554/stream" },
+                defaultWs = devicePrefs.wsUrl().ifBlank { "ws://192.168.1.50:8080/ws" },
+                onSave = { rtsp, ws ->
+                    devicePrefs.save(rtsp, ws)
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.LINK) { inclusive = true }
+                    }
+                },
+                onLogout = {
+                    auth.logout()
+                    devicePrefs.clear()
+                    deviceLink.disconnect()
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(Routes.LINK) { inclusive = true }
+                    }
+                }
+            )
+        }
 
-@Composable
-fun HomeScreen() {
-    Scaffold { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Welcome! 🎉", style = MaterialTheme.typography.headlineLarge)
-                Spacer(Modifier.height(12.dp))
-                Text("You’re logged in.", fontSize = 18.sp)
-            }
+        composable(Routes.HOME) {
+            HomeDashboardScreen(
+                rtspUrl = devicePrefs.rtspUrl(),
+                wsUrl = devicePrefs.wsUrl(),
+                deviceLink = deviceLink,
+                onOpenControl = { navController.navigate(Routes.CONTROL) },
+                onEditDevice = { navController.navigate(Routes.LINK) },
+                onLogout = {
+                    auth.logout()
+                    devicePrefs.clear()
+                    deviceLink.disconnect()
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(Routes.HOME) { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable(Routes.CONTROL) {
+            ControlScreen(
+                rtspUrl = devicePrefs.rtspUrl(),
+                wsUrl = devicePrefs.wsUrl(),
+                deviceLink = deviceLink,
+                onBack = { navController.popBackStack() },
+                onEndSession = { _, _ -> navController.popBackStack() },
+                onOpenRecordings = { navController.navigate(Routes.RECORDINGS) }
+            )
+        }
+
+        composable(Routes.RECORDINGS) {
+            RecordingsScreen(
+                recordings = emptyList(),
+                onBack = { navController.popBackStack() },
+                onOpenRecording = { /* future: open player */ }
+            )
         }
     }
 }

@@ -1,10 +1,15 @@
 package com.laserpurrrsue.app.auth
 
 import android.content.Context
-import android.content.Context.MODE_PRIVATE
 
 class AuthStore(context: Context) {
-    private val prefs = context.getSharedPreferences("auth_prefs", MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("auth_store", Context.MODE_PRIVATE)
+
+    fun isLoggedIn(): Boolean = prefs.getBoolean("logged_in", false)
+
+    fun setLoggedIn(value: Boolean) {
+        prefs.edit().putBoolean("logged_in", value).apply()
+    }
 
     fun saveUser(email: String, password: String) {
         prefs.edit()
@@ -19,5 +24,7 @@ class AuthStore(context: Context) {
         return email.trim() == savedEmail && password == savedPass
     }
 
-    fun hasUser(): Boolean = prefs.contains("email")
+    fun logout() {
+        prefs.edit().putBoolean("logged_in", false).apply()
+    }
 }

@@ -1,184 +1,181 @@
 package com.laserpurrrsue.app.ui.signup
 
-import android.widget.Toast
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.laserpurrrsue.app.auth.AuthStore
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SignUpScreen(
-    onSubmit: (name: String, email: String, password: String) -> Unit,
-    onAlreadyHaveAccount: () -> Unit,
-    modifier: Modifier = Modifier
+    onSubmit: (email: String, password: String) -> Unit,
+    onAlreadyHaveAccount: () -> Unit
 ) {
-    val context = LocalContext.current
-    val auth = remember { AuthStore(context) }
-
-    var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
-    var pwdVisible by remember { mutableStateOf(false) }
-    var confirmVisible by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var formError by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier
-            .fillMaxSize()
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(text = "Create account", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(16.dp))
+    fun validate(): String? {
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isEmpty()) return "Email is required."
+        if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) return "Enter a valid email address."
+        if (password.length < 8) return "Password must be at least 8 characters."
+        if (confirmPassword.isBlank()) return "Please confirm your password."
+        if (password != confirmPassword) return "Passwords do not match."
+        return null
+    }
 
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text("Name") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = if (pwdVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                Icon(
-                    imageVector = if (pwdVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = if (pwdVisible) "Hide password" else "Show password",
-                    modifier = Modifier.clickable { pwdVisible = !pwdVisible }
+    Scaffold { pad ->
+        Box(
+            modifier = Modifier
+                .padding(pad)
+                .fillMaxSize()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    .verticalScroll(rememberScrollState())
+                    .align(Alignment.Center),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "LaserPurrrsue",
+                    style = MaterialTheme.typography.headlineMedium,
+                    textAlign = TextAlign.Center
                 )
-            },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Next
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
 
-        OutlinedTextField(
-            value = confirm,
-            onValueChange = { confirm = it },
-            label = { Text("Confirm password") },
-            singleLine = true,
-            visualTransformation = if (confirmVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                Icon(
-                    imageVector = if (confirmVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = if (confirmVisible) "Hide password" else "Show password",
-                    modifier = Modifier.clickable { confirmVisible = !confirmVisible }
+                Text(
+                    text = "Create your account",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
-            },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    attemptSubmit(
-                        name, email, password, confirm,
-                        onError = { error = it },
-                        onOk = {
-                            auth.saveUser(email, password)
-                            Toast.makeText(context, "Account created!", Toast.LENGTH_SHORT).show()
-                            onSubmit(name, email, password)
-                            onAlreadyHaveAccount() // back to login
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val currentError = validate()
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = {
+                                email = it
+                                formError = null
+                            },
+                            label = { Text("Email") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                formError = null
+                            },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { passwordVisible = !passwordVisible }
+                                ) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = {
+                                confirmPassword = it
+                                formError = null
+                            },
+                            label = { Text("Confirm password") },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (formError != null) {
+                            Text(
+                                text = formError!!,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else if (currentError != null && (email.isNotBlank() || password.isNotBlank() || confirmPassword.isNotBlank())) {
+                            Text(
+                                text = currentError,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            Text(
+                                text = "Use 8+ characters for your password and confirm it.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
+
+                        Button(
+                            onClick = {
+                                val error = validate()
+                                formError = error
+                                if (error == null) {
+                                    onSubmit(email.trim(), password)
+                                }
+                            },
+                            enabled = validate() == null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Create Account")
+                        }
+                    }
+                }
+
+                TextButton(onClick = onAlreadyHaveAccount) {
+                    Text(
+                        "Already have an account? Login",
+                        textAlign = TextAlign.Center
                     )
                 }
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (error != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(text = error!!, color = MaterialTheme.colorScheme.error)
+            }
         }
-
-        Spacer(Modifier.height(20.dp))
-
-        Button(
-            onClick = {
-                attemptSubmit(
-                    name, email, password, confirm,
-                    onError = { error = it },
-                    onOk = {
-                        auth.saveUser(email, password)
-                        Toast.makeText(context, "Account created!", Toast.LENGTH_SHORT).show()
-                        onSubmit(name, email, password)
-                        onAlreadyHaveAccount()
-                    }
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Sign up")
-        }
-
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onAlreadyHaveAccount) {
-            Text("Already have an account? Log in")
-        }
-    }
-}
-
-private fun attemptSubmit(
-    name: String,
-    email: String,
-    password: String,
-    confirm: String,
-    onError: (String) -> Unit,
-    onOk: () -> Unit
-) {
-    when {
-        name.isBlank() -> onError("Please enter your name")
-        !email.contains("@") -> onError("Please enter a valid email")
-        password.length < 6 -> onError("Password must be at least 6 characters")
-        password != confirm -> onError("Passwords don’t match")
-        else -> onOk()
     }
 }
