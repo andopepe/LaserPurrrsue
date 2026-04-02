@@ -36,6 +36,7 @@ fun ControlScreen(
     onOpenRecordings: () -> Unit
 ) {
     var speed by remember { mutableStateOf(0.6f) }
+    var dragMode by remember { mutableStateOf(false) }
 
     val orientation = LocalConfiguration.current.orientation
     val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -49,7 +50,9 @@ fun ControlScreen(
             rtspUrl = rtspUrl,
             wsUrl = wsUrl,
             deviceLink = deviceLink,
-            speed = speed
+            speed = speed,
+            dragMode = dragMode,
+            onDragModeChange = { dragMode = it }
         )
     } else {
         PortraitTapoStyleView(
@@ -57,6 +60,8 @@ fun ControlScreen(
             wsUrl = wsUrl,
             deviceLink = deviceLink,
             speed = speed,
+            dragMode = dragMode,
+            onDragModeChange = { dragMode = it },
             onSpeedChange = { speed = it },
             onBack = onBack,
             onOpenRecordings = onOpenRecordings
@@ -64,14 +69,16 @@ fun ControlScreen(
     }
 }
 
-/* -------------------- LANDSCAPE: only video + joystick overlay -------------------- */
+/* -------------------- LANDSCAPE: video + joystick/drag overlay -------------------- */
 
 @Composable
 private fun LandscapeControlView(
     rtspUrl: String,
     wsUrl: String,
     deviceLink: DeviceLink,
-    speed: Float
+    speed: Float,
+    dragMode: Boolean,
+    onDragModeChange: (Boolean) -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -99,14 +106,31 @@ private fun LandscapeControlView(
                 }
             }
 
-            // Left sidebar (matches the portrait-style icon column)
+            // Drag overlay over video
+            DragControlOverlay(
+                enabled = dragMode,
+                onMove = { x, y ->
+                    deviceLink.sendJoystick(x, y, speed)
+
+                    val dir = directionLabel(x, y)
+                    if (dir != "Center" && dir != lastDir) {
+                        lastDir = dir
+                        val msg =
+                            if (deviceLink.connected) "Drag: $dir (sent)"
+                            else "Drag: $dir (WS disconnected)"
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                }
+            )
+
+            // Right sidebar
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp)
-                    .width(64.dp)
+                    .width(72.dp)
                     .background(Color(0x99000000))
-                    .padding(vertical = 22.dp),
+                    .padding(vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 IconButton(onClick = {
@@ -115,12 +139,16 @@ private fun LandscapeControlView(
                 }) {
                     Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = Color.White)
                 }
-                Spacer(Modifier.height(22.dp))
+
+                Spacer(Modifier.height(18.dp))
+
                 IconButton(onClick = { deviceLink.toggleRecording() }) {
                     val tint = if (deviceLink.recording) Color(0xFFFF5252) else Color.White
                     Icon(Icons.Filled.Videocam, contentDescription = "Record", tint = tint)
                 }
-                Spacer(Modifier.height(22.dp))
+
+                Spacer(Modifier.height(18.dp))
+
                 IconButton(onClick = {
                     deviceLink.toggleMute()
                     val msg = if (deviceLink.muted) "Muted" else "Unmuted"
@@ -129,7 +157,9 @@ private fun LandscapeControlView(
                     val tint = if (deviceLink.muted) Color(0xFFFFC107) else Color.White
                     Icon(Icons.Filled.MicOff, contentDescription = "Mute", tint = tint)
                 }
-                Spacer(Modifier.height(22.dp))
+
+                Spacer(Modifier.height(18.dp))
+
                 IconButton(onClick = {
                     deviceLink.toggleCall()
                     val msg = if (deviceLink.inCall) "Call started" else "Call ended"
@@ -138,26 +168,35 @@ private fun LandscapeControlView(
                     val tint = if (deviceLink.inCall) Color(0xFF4CAF50) else Color.White
                     Icon(Icons.Filled.Call, contentDescription = "Call", tint = tint)
                 }
+
+                Spacer(Modifier.height(18.dp))
+
+                TextButton(onClick = { onDragModeChange(!dragMode) }) {
+                    Text(
+                        if (dragMode) "Drag ON" else "Drag OFF",
+                        color = if (dragMode) Color(0xFF3FA6FF) else Color.White
+                    )
+                }
             }
 
-            // Joystick overlay (kept on top of video/sidebar)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 90.dp, top = 0.dp)
-            ) {
-                Spacer(Modifier.height(8.dp))
+            // Joystick only if drag mode OFF
+            if (!dragMode) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 90.dp)
+                ) {
+                    DpadJoystick(size = 260.dp) { x, y ->
+                        deviceLink.sendJoystick(x, y, speed)
 
-                DpadJoystick(size = 260.dp) { x, y ->
-                    deviceLink.sendJoystick(x, y, speed)
-
-                    val dir = directionLabel(x, y)
-                    if (dir != "Center" && dir != lastDir) {
-                        lastDir = dir
-                        val msg =
-                            if (deviceLink.connected) "Joystick: $dir (sent)"
-                            else "Joystick: $dir (WS disconnected)"
-                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                        val dir = directionLabel(x, y)
+                        if (dir != "Center" && dir != lastDir) {
+                            lastDir = dir
+                            val msg =
+                                if (deviceLink.connected) "Joystick: $dir (sent)"
+                                else "Joystick: $dir (WS disconnected)"
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
                     }
                 }
             }
@@ -165,7 +204,7 @@ private fun LandscapeControlView(
     }
 }
 
-/* -------------------- PORTRAIT: Tapo-like layout (video + bottom panel) -------------------- */
+/* -------------------- PORTRAIT: Tapo-like layout -------------------- */
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,6 +213,8 @@ private fun PortraitTapoStyleView(
     wsUrl: String,
     deviceLink: DeviceLink,
     speed: Float,
+    dragMode: Boolean,
+    onDragModeChange: (Boolean) -> Unit,
     onSpeedChange: (Float) -> Unit,
     onBack: () -> Unit,
     onOpenRecordings: () -> Unit
@@ -182,7 +223,6 @@ private fun PortraitTapoStyleView(
     val scope = rememberCoroutineScope()
     var lastDir by remember { mutableStateOf("Center") }
 
-    // Colors similar to reference
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
     val panel2 = Color(0xFF151515)
@@ -209,7 +249,7 @@ private fun PortraitTapoStyleView(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { /* settings placeholder */ }) {
+                    IconButton(onClick = { }) {
                         Icon(Icons.Filled.Tune, contentDescription = "Settings")
                     }
                 }
@@ -236,9 +276,26 @@ private fun PortraitTapoStyleView(
                         Text("RTSP URL not set", color = Color.White)
                     }
                 }
+
+                // Drag overlay on top of video
+                DragControlOverlay(
+                    enabled = dragMode,
+                    onMove = { x, y ->
+                        deviceLink.sendJoystick(x, y, speed)
+
+                        val dir = directionLabel(x, y)
+                        if (dir != "Center" && dir != lastDir) {
+                            lastDir = dir
+                            val msg =
+                                if (deviceLink.connected) "Drag: $dir (sent)"
+                                else "Drag: $dir (WS disconnected)"
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    }
+                )
             }
 
-            // ICON ROW (snapshot / record / mute / call)
+            // ICON ROW
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -275,7 +332,7 @@ private fun PortraitTapoStyleView(
                 }
             }
 
-            // MODE ROW (Pan & Tilt / Playback & Download)
+            // MODE ROW
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -287,10 +344,7 @@ private fun PortraitTapoStyleView(
                 listOf("Pan & Tilt", "Playback & Download").forEach { label ->
                     val selected = activePanel == label
                     TextButton(
-                        onClick = {
-                            activePanel = label
-                        },
-                        enabled = true,
+                        onClick = { activePanel = label },
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = if (selected) blue else Color.Gray
                         )
@@ -300,7 +354,7 @@ private fun PortraitTapoStyleView(
                 }
             }
 
-            // BOTTOM PANEL (only when a panel is active)
+            // BOTTOM PANEL
             activePanel?.let { panelName ->
                 Column(
                     modifier = Modifier
@@ -311,7 +365,6 @@ private fun PortraitTapoStyleView(
                         .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -336,7 +389,7 @@ private fun PortraitTapoStyleView(
 
                         Spacer(Modifier.weight(1f))
 
-                        IconButton(onClick = { /* tune */ }) {
+                        IconButton(onClick = { }) {
                             Icon(Icons.Filled.Tune, contentDescription = "Tune", tint = Color.Gray)
                         }
                     }
@@ -344,26 +397,60 @@ private fun PortraitTapoStyleView(
                     Spacer(Modifier.height(22.dp))
 
                     if (panelName == "Playback & Download") {
-                        // Show playback list panel; arrow opens full list screen
                         PlaybackAndDownloadSection(onOpenFullList = onOpenRecordings)
                     } else if (panelName == "Pan & Tilt") {
-                        // Joystick + Snackbar feedback
-                        DpadJoystick(size = 230.dp) { x, y ->
-                            deviceLink.sendJoystick(x, y, speed)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AssistChip(
+                                onClick = { onDragModeChange(false) },
+                                label = { Text("Joystick") },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = if (!dragMode) blue else Color.DarkGray,
+                                    labelColor = Color.White
+                                )
+                            )
+                            AssistChip(
+                                onClick = { onDragModeChange(true) },
+                                label = { Text("Drag") },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = if (dragMode) blue else Color.DarkGray,
+                                    labelColor = Color.White
+                                )
+                            )
+                        }
 
-                            val dir = directionLabel(x, y)
-                            if (dir != "Center" && dir != lastDir) {
-                                lastDir = dir
-                                val msg =
-                                    if (deviceLink.connected) "Joystick: $dir (sent)"
-                                    else "Joystick: $dir (WS disconnected)"
-                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                        Spacer(Modifier.height(16.dp))
+
+                        if (!dragMode) {
+                            DpadJoystick(size = 230.dp) { x, y ->
+                                deviceLink.sendJoystick(x, y, speed)
+
+                                val dir = directionLabel(x, y)
+                                if (dir != "Center" && dir != lastDir) {
+                                    lastDir = dir
+                                    val msg =
+                                        if (deviceLink.connected) "Joystick: $dir (sent)"
+                                        else "Joystick: $dir (WS disconnected)"
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF2A2A2A)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Use video area above for drag control", color = Color.LightGray)
                             }
                         }
 
                         Spacer(Modifier.height(18.dp))
 
-                        // Speed slider
                         Text("Speed", color = Color.Gray)
                         Slider(
                             value = speed,
@@ -371,7 +458,6 @@ private fun PortraitTapoStyleView(
                             valueRange = 0.1f..1.0f
                         )
 
-                        // Connection status + reconnect
                         Text(
                             "WS: ${deviceLink.statusText}",
                             color = if (deviceLink.connected) Color(0xFF62D26F) else Color(0xFFFF6B6B),
@@ -406,8 +492,7 @@ private fun PlaybackAndDownloadSection(
     onOpenFullList: () -> Unit = {}
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -470,8 +555,6 @@ private fun PlaybackAndDownloadSection(
         }
     }
 }
-
-/* -------------------- helper: x/y -> direction text -------------------- */
 
 private fun directionLabel(x: Float, y: Float): String {
     val dx = when {
