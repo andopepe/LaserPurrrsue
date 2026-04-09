@@ -1,0 +1,6 @@
+/tmp/tmp.jVeZ7f2mod/NekoFirmware/cmake-build-debug/CMakeFiles/NekoFirmware.dir
+/tmp/tmp.jVeZ7f2mod/NekoFirmware/cmake-build-debug/CMakeFiles/edit_cache.dir
+/tmp/tmp.jVeZ7f2mod/NekoFirmware/cmake-build-debug/CMakeFiles/rebuild_cache.dir
+/tmp/tmp.jVeZ7f2mod/NekoFirmware/cmake-build-debug/lib/SerialPort/CMakeFiles/SerialPort.dir
+/tmp/tmp.jVeZ7f2mod/NekoFirmware/cmake-build-debug/lib/SerialPort/CMakeFiles/edit_cache.dir
+/tmp/tmp.jVeZ7f2mod/NekoFirmware/cmake-build-debug/lib/SerialPort/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Neko — Motor & Laser Control</title>
+	<meta name="description" content="Control panel for Neko firmware: dual stepper motors and laser diode.">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+	<style>
+		/* ─── Reset & Base ──────────────────────────── */
+		*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+		:root {
+			--bg:        #0f1117;
+			--surface:   rgba(255, 255, 255, 0.04);
+			--border:    rgba(255, 255, 255, 0.08);
+			--text:      #e4e4e7;
+			--text-dim:  #a1a1aa;
+			--accent:    #6366f1;
+			--accent-hover: #818cf8;
+			--success:   #22c55e;
+			--danger:    #ef4444;
+			--radius:    12px;
+		}
+
+		body {
+			background: var(--bg);
+			color: var(--text);
+			font-family: 'Inter', system-ui, -apple-system, sans-serif;
+			min-height: 100vh;
+			padding: 24px 16px 48px;
+		}
+
+		/* ─── Layout ────────────────────────────────── */
+		.page {
+			max-width: 900px;
+			margin: 0 auto;
+		}
+
+		header {
+			text-align: center;
+			margin-bottom: 32px;
+		}
+		header h1 {
+			font-size: 1.75rem;
+			font-weight: 700;
+			background: linear-gradient(135deg, #c084fc, #6366f1, #38bdf8);
+			-webkit-background-clip: text;
+			-webkit-text-fill-color: transparent;
+			background-clip: text;
+		}
+		header p {
+			color: var(--text-dim);
+			font-size: 0.875rem;
+			margin-top: 4px;
+		}
+
+		/* ─── Card ──────────────────────────────────── */
+		.card {
+			background: var(--surface);
+			border: 1px solid var(--border);
+			border-radius: var(--radius);
+			padding: 24px;
+			margin-bottom: 20px;
+			backdrop-filter: blur(12px);
+			-webkit-backdrop-filter: blur(12px);
+			transition: border-color 0.25s ease;
+		}
+		.card:hover { border-color: rgba(255,255,255,0.14); }
+
+		.card-title {
+			font-size: 1rem;
+			font-weight: 600;
+			margin-bottom: 16px;
+			display: flex;
+			align-items: center;
+			gap: 8px;
+		}
+		.card-title .icon {
+			font-size: 1.15rem;
+		}
+
+		/* ─── Video ─────────────────────────────────── */
+		.video-wrap {
+			border-radius: var(--radius);
+			overflow: hidden;
+			background: #000;
+			border: 1px solid var(--border);
+			margin-bottom: 20px;
+		}
+		.video-wrap iframe {
+			width: 100%;
+			height: 450px;
+			border: none;
+			display: block;
+		}
+
+		/* ─── Inputs Row ────────────────────────────── */
+		.input-row {
+			display: flex;
+			gap: 12px;
+			flex-wrap: wrap;
+			margin-bottom: 18px;
+		}
+		.input-group {
+			flex: 1;
+			min-width: 120px;
+		}
+		.input-group label {
+			display: block;
+			font-size: 0.75rem;
+			font-weight: 500;
+			color: var(--text-dim);
+			margin-bottom: 6px;
+			text-transform: uppercase;
+			letter-spacing: 0.05em;
+		}
+		.input-group input {
+			width: 100%;
+			padding: 10px 12px;
+			border-radius: 8px;
+			border: 1px solid var(--border);
+			background: rgba(255,255,255,0.05);
+			color: var(--text);
+			font-family: inherit;
+			font-size: 0.95rem;
+			outline: none;
+			transition: border-color 0.2s ease;
+		}
+		.input-group input:focus {
+			border-color: var(--accent);
+		}
+
+		/* ─── Motor Buttons ─────────────────────────── */
+		.motor-section {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 16px;
+		}
+
+		.motor-card {
+			background: rgba(255,255,255,0.02);
+			border: 1px solid var(--border);
+			border-radius: var(--radius);
+			padding: 20px;
+			text-align: center;
+		}
+		.motor-card h3 {
+			font-size: 0.85rem;
+			font-weight: 600;
+			color: var(--text-dim);
+			text-transform: uppercase;
+			letter-spacing: 0.06em;
+			margin-bottom: 14px;
+		}
+
+		.btn-row {
+			display: flex;
+			gap: 10px;
+			justify-content: center;
+		}
+
+		.btn {
+			padding: 12px 24px;
+			border: none;
+			border-radius: 8px;
+			font-family: inherit;
+			font-size: 0.9rem;
+			font-weight: 600;
+			cursor: pointer;
+			transition: all 0.2s ease;
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+		}
+
+		.btn-motor {
+			background: var(--accent);
+			color: #fff;
+		}
+		.btn-motor:hover {
+			background: var(--accent-hover);
+			transform: translateY(-1px);
+			box-shadow: 0 4px 16px rgba(99,102,241,0.35);
+		}
+		.btn-motor:active {
+			transform: translateY(0);
+			box-shadow: none;
+		}
+		.btn-motor:disabled {
+			opacity: 0.5;
+			cursor: not-allowed;
+			transform: none;
+			box-shadow: none;
+		}
+
+		/* ─── Laser Toggle ──────────────────────────── */
+		.laser-row {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+		}
+
+		.laser-status {
+			font-size: 0.85rem;
+			font-weight: 500;
+			color: var(--text-dim);
+			transition: color 0.25s;
+		}
+		.laser-status.on { color: var(--success); }
+
+		.toggle-track {
+			width: 52px;
+			height: 28px;
+			border-radius: 100px;
+			background: rgba(255,255,255,0.1);
+			border: 1px solid var(--border);
+			cursor: pointer;
+			position: relative;
+			transition: background 0.25s ease, border-color 0.25s ease;
+			flex-shrink: 0;
+		}
+		.toggle-track.active {
+			background: var(--success);
+			border-color: var(--success);
+		}
+		.toggle-thumb {
+			width: 22px;
+			height: 22px;
+			border-radius: 50%;
+			background: #fff;
+			position: absolute;
+			top: 2px;
+			left: 3px;
+			transition: transform 0.25s cubic-bezier(.4,.0,.2,1);
+			box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+		}
+		.toggle-track.active .toggle-thumb {
+			transform: translateX(24px);
+		}
+
+		/* ─── Toast ─────────────────────────────────── */
+		.toast-container {
+			position: fixed;
+			bottom: 24px;
+			right: 24px;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			z-index: 1000;
+			pointer-events: none;
+		}
+		.toast {
+			padding: 10px 18px;
+			border-radius: 8px;
+			font-size: 0.8rem;
+			font-weight: 500;
+			color: #fff;
+			pointer-events: auto;
+			animation: toastIn 0.3s ease, toastOut 0.3s ease 2.5s forwards;
+			max-width: 320px;
+		}
+		.toast.success { background: var(--success); }
+		.toast.error   { background: var(--danger); }
+
+		@keyframes toastIn  { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+		@keyframes toastOut { from { opacity: 1; } to { opacity: 0; transform: translateY(-8px); } }
+
+		/* ─── Responsive ────────────────────────────── */
+		@media (max-width: 600px) {
+			.motor-section { grid-template-columns: 1fr; }
+			.video-wrap iframe { height: 240px; }
+			.btn { padding: 10px 16px; font-size: 0.85rem; }
+		}
+	</style>
+</head>
+<body>
+
+<div class="page">
+
+	<!-- Header -->
+	<header>
+		<h1>Neko Control Panel</h1>
+		<p>Dual stepper motor &amp; laser control</p>
+	</header>
+
+	<!-- Live Feed -->
+	<div class="video-wrap">
+		<iframe id="video-feed" src="http://100.91.162.42:8889/cam/" allowfullscreen></iframe>
+	</div>
+
+	<!-- Speed & Steps Settings -->
+	<div class="card" id="settings-card">
+		<div class="card-title"><span class="icon">⚙️</span> Motion Settings</div>
+		<div class="input-row">
+			<div class="input-group">
+				<label for="rpm-input">Speed (RPM)</label>
+				<input type="number" id="rpm-input" value="100" min="1" max="1000">
+			</div>
+			<div class="input-group">
+				<label for="steps-input">Steps</label>
+				<input type="number" id="steps-input" value="500" min="1" max="100000">
+			</div>
+		</div>
+	</div>
+
+	<!-- Motor Controls -->
+	<div class="card" id="motor-card">
+		<div class="card-title"><span class="icon">🔧</span> Motor Controls</div>
+		<div class="motor-section">
+			<!-- Motor 0 -->
+			<div class="motor-card">
+				<h3>Motor 0</h3>
+				<div class="btn-row">
+					<button class="btn btn-motor" id="m0-left" onclick="moveMotor(0, 0)">⬅ Left</button>
+					<button class="btn btn-motor" id="m0-right" onclick="moveMotor(0, 1)">Right ➡</button>
+				</div>
+			</div>
+			<!-- Motor 1 -->
+			<div class="motor-card">
+				<h3>Motor 1</h3>
+				<div class="btn-row">
+					<button class="btn btn-motor" id="m1-left" onclick="moveMotor(1, 0)">⬅ Left</button>
+					<button class="btn btn-motor" id="m1-right" onclick="moveMotor(1, 1)">Right ➡</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Laser Control -->
+	<div class="card" id="laser-card">
+		<div class="card-title"><span class="icon">🔴</span> Laser Diode</div>
+		<div class="laser-row">
+			<span class="laser-status" id="laser-label">OFF</span>
+			<div class="toggle-track" id="laser-toggle" onclick="toggleLaser()">
+				<div class="toggle-thumb"></div>
+			</div>
+		</div>
+	</div>
+
+</div>
+
+<!-- Toasts -->
+<div class="toast-container" id="toast-container"></div>
+
+<script>
+	/* ── State ──────────────────────────────────── */
+	let laserOn = false;
+	let busy = false;   // prevent overlapping motor commands
+
+	/* ── Helpers ────────────────────────────────── */
+	function toast(msg, type = 'success') {
+		const el = document.createElement('div');
+		el.className = 'toast ' + type;
+		el.textContent = msg;
+		document.getElementById('toast-container').appendChild(el);
+		setTimeout(() => el.remove(), 3000);
+	}
+
+	function getSettings() {
+		const rpm   = parseInt(document.getElementById('rpm-input').value, 10) || 100;
+		const steps = parseInt(document.getElementById('steps-input').value, 10) || 500;
+		return { rpm, steps };
+	}
+
+	function setMotorButtonsDisabled(state) {
+		document.querySelectorAll('.btn-motor').forEach(b => b.disabled = state);
+	}
+
+	/* ── Motor ──────────────────────────────────── */
+	async function moveMotor(motor, direction) {
+		if (busy) return;
+		busy = true;
+		setMotorButtonsDisabled(true);
+
+		const { rpm, steps } = getSettings();
+
+		try {
+			const res = await fetch('/move', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ motor, direction, rpm, steps })
+			});
+			const data = await res.json();
+
+			if (data.status === 'success') {
+				toast(`Motor ${motor} moved ${direction === 0 ? 'left' : 'right'}`);
+			} else {
+				toast(data.message || 'Motor command failed', 'error');
+			}
+		} catch (err) {
+			toast('Network error', 'error');
+			console.error(err);
+		} finally {
+			busy = false;
+			setMotorButtonsDisabled(false);
+		}
+	}
+
+	/* ── Laser ──────────────────────────────────── */
+	async function toggleLaser() {
+		const newState = !laserOn;
+
+		try {
+			const res = await fetch('/laser', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ state: newState })
+			});
+			const data = await res.json();
+
+			if (data.status === 'success') {
+				laserOn = newState;
+				document.getElementById('laser-toggle').classList.toggle('active', laserOn);
+				const label = document.getElementById('laser-label');
+				label.textContent = laserOn ? 'ON' : 'OFF';
+				label.classList.toggle('on', laserOn);
+				toast(`Laser ${laserOn ? 'ON' : 'OFF'}`);
+			} else {
+				toast(data.message || 'Laser command failed', 'error');
+			}
+		} catch (err) {
+			toast('Network error', 'error');
+			console.error(err);
+		}
+	}
+</script>
+
+</body>
+</html>
