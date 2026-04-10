@@ -47,7 +47,7 @@ fun ControlScreen(
 
     if (isLandscape) {
         LandscapeControlView(
-            rtspUrl = rtspUrl,
+            rtspUrl = "rtsp://"+rtspUrl+":8554/cam",
             wsUrl = wsUrl,
             deviceLink = deviceLink,
             speed = speed,
@@ -56,7 +56,7 @@ fun ControlScreen(
         )
     } else {
         PortraitTapoStyleView(
-            rtspUrl = rtspUrl,
+            rtspUrl = "rtsp://"+rtspUrl+":8554/cam",
             wsUrl = wsUrl,
             deviceLink = deviceLink,
             speed = speed,
