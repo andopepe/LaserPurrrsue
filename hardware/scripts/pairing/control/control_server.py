@@ -2,6 +2,8 @@
 import json
 import math
 import os
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -11,8 +13,23 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PAIRINGS_DB = os.path.join(ROOT_DIR, "pairing", "runtime", "paired_devices.json")
 SNAPSHOT_PATH = os.path.join(ROOT_DIR, "control", "runtime", "snapshot.jpg")
 
+# Existing binary motor server
+MOTOR_SERVER_HOST = "127.0.0.1"
+MOTOR_SERVER_PORT = 65432
+
+# Binary protocol values from your C++ server
+MSG_MOTOR = 0x01
+MSG_LASER = 0x02
+
+# App state
 LASER_STATE = {"on": False}
 RECORD_STATE = {"recording": False}
+
+# Tuning values for relative control
+MAX_RPM = 1200
+MIN_RPM = 250
+MAX_STEPS_JOYSTICK = 40
+MAX_STEPS_AIM = 25
 
 
 def load_json(path, default):
@@ -65,6 +82,42 @@ def capture_snapshot_bytes() -> bytes:
         return f.read()
 
 
+def send_motor_command(motor_id: int, direction: int, rpm: int, steps: int) -> bool:
+    """
+    Matches the packed C++ protocol:
+      1 byte  MSG_MOTOR
+      1 byte  motor_id
+      1 byte  direction
+      4 bytes rpm
+      4 bytes steps
+
+    Raspberry Pi is little-endian, so use <BBII for MotorCommand after the type byte.
+    """
+    payload = bytes([MSG_MOTOR]) + struct.pack(
+        "<BBII",
+        int(motor_id),
+        int(direction),
+        int(rpm),
+        int(steps)
+    )
+
+    with socket.create_connection((MOTOR_SERVER_HOST, MOTOR_SERVER_PORT), timeout=2.0) as s:
+        s.sendall(payload)
+        reply = s.recv(16)
+
+    return reply.startswith(b"DONE")
+
+
+def send_laser_command(on: bool) -> bool:
+    payload = bytes([MSG_LASER]) + struct.pack("<B", 1 if on else 0)
+
+    with socket.create_connection((MOTOR_SERVER_HOST, MOTOR_SERVER_PORT), timeout=2.0) as s:
+        s.sendall(payload)
+        reply = s.recv(16)
+
+    return reply.startswith(b"DONE")
+
+
 def joystick_to_xy(angle_deg: float, magnitude: float):
     angle_rad = math.radians(angle_deg)
     x = math.cos(angle_rad) * magnitude
@@ -72,41 +125,105 @@ def joystick_to_xy(angle_deg: float, magnitude: float):
     return x, y
 
 
+def signed_axis_to_motor(axis_value: float):
+    """
+    Converts signed axis [-1,1] into:
+      direction: 0 or 1
+      rpm
+      steps
+
+    Returns None if movement is too small.
+    """
+    axis_value = max(-1.0, min(1.0, axis_value))
+    mag = abs(axis_value)
+
+    if mag < 0.08:
+        return None
+
+    direction = 1 if axis_value >= 0 else 0
+    rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * mag)
+    steps = max(1, int(MAX_STEPS_JOYSTICK * mag))
+    return direction, rpm, steps
+
+
 def move_joystick(angle_deg: float, magnitude: float):
     """
-    Replace with your real motor/servo control.
-    angle_deg in [0,360), magnitude in [0,1]
+    Joystick is now polar from Android.
+    Convert to x/y, then drive:
+      motor 0 = yaw / horizontal
+      motor 1 = pitch / vertical
     """
     x, y = joystick_to_xy(angle_deg, magnitude)
+
+    x_cmd = signed_axis_to_motor(x)
+    y_cmd = signed_axis_to_motor(y)
+
     print(
-        f"[CONTROL] joystick angleDeg={angle_deg:.3f} magnitude={magnitude:.3f} "
+        f"[CONTROL] joystick angleDeg={angle_deg:.2f} magnitude={magnitude:.2f} "
         f"-> x={x:.3f} y={y:.3f}"
     )
+
+    if x_cmd:
+        direction, rpm, steps = x_cmd
+        ok = send_motor_command(motor_id=0, direction=direction, rpm=rpm, steps=steps)
+        print(f"[CONTROL] motor0 ok={ok} dir={direction} rpm={rpm} steps={steps}")
+
+    if y_cmd:
+        direction, rpm, steps = y_cmd
+        ok = send_motor_command(motor_id=1, direction=direction, rpm=rpm, steps=steps)
+        print(f"[CONTROL] motor1 ok={ok} dir={direction} rpm={rpm} steps={steps}")
 
 
 def aim_at(x: float, y: float, speed: float):
     """
-    Replace with your real point-to-aim mapping.
-    x,y expected in [0,1]
+    Approximate point-to-aim for now.
+    Since the motor server is relative-only, treat screen center as neutral,
+    then send a small corrective move toward that point.
+
+    x,y are normalized with bottom-left origin from Android.
     """
-    print(f"[CONTROL] aim x={x:.3f} y={y:.3f} speed={speed:.3f}")
+    x = max(0.0, min(1.0, x))
+    y = max(0.0, min(1.0, y))
+    speed = max(0.0, min(1.0, speed))
+
+    dx = (x - 0.5) * 2.0   # [-1,1]
+    dy = (y - 0.5) * 2.0   # [-1,1]
+
+    print(f"[CONTROL] aim x={x:.3f} y={y:.3f} speed={speed:.3f} -> dx={dx:.3f} dy={dy:.3f}")
+
+    def aim_axis(axis_value: float, motor_id: int):
+        mag = abs(axis_value)
+        if mag < 0.04:
+            return
+
+        direction = 1 if axis_value >= 0 else 0
+        rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * max(mag, speed))
+        steps = max(1, int(MAX_STEPS_AIM * mag * max(speed, 0.25)))
+        ok = send_motor_command(motor_id=motor_id, direction=direction, rpm=rpm, steps=steps)
+        print(f"[CONTROL] aim motor{motor_id} ok={ok} dir={direction} rpm={rpm} steps={steps}")
+
+    aim_axis(dx, motor_id=0)
+    aim_axis(dy, motor_id=1)
 
 
 def follow_path(points, speed: float):
     """
-    Replace with your real path playback.
-    points are normalized [0,1] coordinates.
+    Recorded path playback.
+    For now, just replay point-to-aim across the path.
     """
     print(f"[CONTROL] path speed={speed:.3f} points={len(points)}")
     for i, point in enumerate(points):
         x = float(point.get("x", 0.5))
         y = float(point.get("y", 0.5))
         print(f"  [PATH {i}] x={x:.3f} y={y:.3f}")
+        aim_at(x=x, y=y, speed=speed)
+        time.sleep(0.03)
 
 
 def set_laser(on: bool):
-    LASER_STATE["on"] = on
-    print(f"[CONTROL] laser on={on}")
+    ok = send_laser_command(on)
+    LASER_STATE["on"] = bool(on) if ok else LASER_STATE["on"]
+    print(f"[CONTROL] laser on={on} ok={ok}")
 
 
 def start_recording():
@@ -169,8 +286,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return self._json(code, {"ok": False, "error": msg})
 
             angle_deg = float(data.get("angleDeg", 0.0)) % 360.0
-            magnitude = float(data.get("magnitude", 0.0))
-            magnitude = max(0.0, min(1.0, magnitude))
+            magnitude = max(0.0, min(1.0, float(data.get("magnitude", 0.0))))
 
             move_joystick(angle_deg=angle_deg, magnitude=magnitude)
             return self._json(200, {"ok": True})
@@ -181,13 +297,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 msg, code = err
                 return self._json(code, {"ok": False, "error": msg})
 
-            x = float(data.get("x", 0.5))
-            y = float(data.get("y", 0.5))
-            speed = float(data.get("speed", 0.5))
-
-            x = max(0.0, min(1.0, x))
-            y = max(0.0, min(1.0, y))
-            speed = max(0.0, min(1.0, speed))
+            x = max(0.0, min(1.0, float(data.get("x", 0.5))))
+            y = max(0.0, min(1.0, float(data.get("y", 0.5))))
+            speed = max(0.0, min(1.0, float(data.get("speed", 0.5))))
 
             aim_at(x=x, y=y, speed=speed)
             return self._json(200, {"ok": True})
@@ -199,8 +311,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return self._json(code, {"ok": False, "error": msg})
 
             points = data.get("points", [])
-            speed = float(data.get("speed", 0.5))
-            speed = max(0.0, min(1.0, speed))
+            speed = max(0.0, min(1.0, float(data.get("speed", 0.5))))
 
             if not isinstance(points, list) or len(points) == 0:
                 return self._json(400, {"ok": False, "error": "points_required"})

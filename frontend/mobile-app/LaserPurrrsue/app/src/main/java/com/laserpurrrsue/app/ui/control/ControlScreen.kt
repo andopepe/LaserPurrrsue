@@ -27,7 +27,6 @@ import com.laserpurrrsue.app.device.DeviceEndpoints
 import com.laserpurrrsue.app.device.PiEndpointResolver
 import com.laserpurrrsue.app.device.http.AimRequest
 import com.laserpurrrsue.app.device.http.JoystickRequest
-import com.laserpurrrsue.app.device.http.PathPoint
 import com.laserpurrrsue.app.device.http.PiHttpClient
 import com.laserpurrrsue.app.pairing.PairedPi
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +44,7 @@ fun ControlScreen(
     var speed by remember { mutableStateOf(0.6f) }
     var dragMode by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
+    var laserOn by remember { mutableStateOf(false) }
 
     val orientation = LocalConfiguration.current.orientation
     val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -97,6 +97,8 @@ fun ControlScreen(
             http = http,
             isRecording = isRecording,
             onRecordingChange = { isRecording = it },
+            laserOn = laserOn,
+            onLaserChange = { laserOn = it },
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it }
@@ -108,6 +110,8 @@ fun ControlScreen(
             http = http,
             isRecording = isRecording,
             onRecordingChange = { isRecording = it },
+            laserOn = laserOn,
+            onLaserChange = { laserOn = it },
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it },
@@ -125,6 +129,8 @@ private fun LandscapeControlView(
     http: PiHttpClient,
     isRecording: Boolean,
     onRecordingChange: (Boolean) -> Unit,
+    laserOn: Boolean,
+    onLaserChange: (Boolean) -> Unit,
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit
@@ -214,6 +220,33 @@ private fun LandscapeControlView(
 
                 Spacer(Modifier.height(18.dp))
 
+                Button(
+                    onClick = {
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    http.laser(endpoints.controlBaseUrl, pairedPi, !laserOn)
+                                }
+                            }.onSuccess { response ->
+                                onLaserChange(response.laser_on)
+                                snackbarHostState.showSnackbar(
+                                    if (response.laser_on) "Laser ON" else "Laser OFF"
+                                )
+                            }.onFailure {
+                                snackbarHostState.showSnackbar("Laser request failed")
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (laserOn) Color.Red else Color.DarkGray
+                    ),
+                    modifier = Modifier.width(56.dp)
+                ) {
+                    Text("L", color = Color.White)
+                }
+
+                Spacer(Modifier.height(18.dp))
+
                 IconButton(onClick = {
                     scope.launch {
                         runCatching {
@@ -299,6 +332,8 @@ private fun PortraitTapoStyleView(
     http: PiHttpClient,
     isRecording: Boolean,
     onRecordingChange: (Boolean) -> Unit,
+    laserOn: Boolean,
+    onLaserChange: (Boolean) -> Unit,
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit,
@@ -408,6 +443,29 @@ private fun PortraitTapoStyleView(
                     }
                 }) {
                     Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = text)
+                }
+
+                IconButton(onClick = {
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                http.laser(endpoints.controlBaseUrl, pairedPi, !laserOn)
+                            }
+                        }.onSuccess { response ->
+                            onLaserChange(response.laser_on)
+                            snackbarHostState.showSnackbar(
+                                if (response.laser_on) "Laser ON" else "Laser OFF"
+                            )
+                        }.onFailure {
+                            snackbarHostState.showSnackbar("Laser request failed")
+                        }
+                    }
+                }) {
+                    Text(
+                        "L",
+                        color = if (laserOn) Color.Red else text,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 IconButton(onClick = {
