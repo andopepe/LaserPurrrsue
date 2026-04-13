@@ -61,6 +61,9 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-exoplayer-rtsp:1.4.1")
     implementation("com.infobip:google-webrtc:1.0.43591")
+    implementation("com.mrljdx:ffmpeg-kit-full:6.1.4")
+    implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("io.coil-kt:coil-video:2.6.0")
 
     implementation("com.google.code.gson:gson:2.10.1")
 

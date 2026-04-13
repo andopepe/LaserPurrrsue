@@ -1,9 +1,6 @@
 package com.laserpurrrsue.app.ui.control
 
-import android.content.ContentValues
-import android.content.Context
 import android.content.res.Configuration
-import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,8 +27,13 @@ import com.laserpurrrsue.app.device.http.JoystickRequest
 import com.laserpurrrsue.app.device.http.PiHttpClient
 import com.laserpurrrsue.app.pairing.PairedPi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,9 +50,11 @@ fun ControlScreen(
 
     val orientation = LocalConfiguration.current.orientation
     val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
+    val context = LocalContext.current
 
     val resolver = remember { PiEndpointResolver() }
     val http = remember { PiHttpClient() }
+    val rtspRecorder = remember { RtspRecorder(context) }
 
     var endpoints by remember { mutableStateOf<DeviceEndpoints?>(null) }
     var resolveError by remember { mutableStateOf<String?>(null) }
@@ -95,6 +99,7 @@ fun ControlScreen(
             pairedPi = pairedPi,
             endpoints = currentEndpoints,
             http = http,
+            rtspRecorder = rtspRecorder,
             isRecording = isRecording,
             onRecordingChange = { isRecording = it },
             laserOn = laserOn,
@@ -108,6 +113,7 @@ fun ControlScreen(
             pairedPi = pairedPi,
             endpoints = currentEndpoints,
             http = http,
+            rtspRecorder = rtspRecorder,
             isRecording = isRecording,
             onRecordingChange = { isRecording = it },
             laserOn = laserOn,
@@ -127,6 +133,7 @@ private fun LandscapeControlView(
     pairedPi: PairedPi,
     endpoints: DeviceEndpoints,
     http: PiHttpClient,
+    rtspRecorder: RtspRecorder,
     isRecording: Boolean,
     onRecordingChange: (Boolean) -> Unit,
     laserOn: Boolean,
@@ -252,16 +259,17 @@ private fun LandscapeControlView(
                         runCatching {
                             withContext(Dispatchers.IO) {
                                 if (isRecording) {
-                                    http.stopRecording(endpoints.controlBaseUrl, pairedPi)
+                                    rtspRecorder.stopRecording()
                                 } else {
-                                    http.startRecording(endpoints.controlBaseUrl, pairedPi)
+                                    rtspRecorder.startRecording(endpoints.rtspUrl)
                                 }
                             }
-                        }.onSuccess { response ->
-                            onRecordingChange(response.recording)
+                        }.onSuccess {
+                            val newState = !isRecording
+                            onRecordingChange(newState)
                             snackbarHostState.showSnackbar(
-                                if (response.recording) "Recording started"
-                                else "Recording stopped"
+                                if (newState) "Recording started"
+                                else "Recording saved to phone"
                             )
                         }.onFailure {
                             snackbarHostState.showSnackbar("Recording request failed")
@@ -330,6 +338,7 @@ private fun PortraitTapoStyleView(
     pairedPi: PairedPi,
     endpoints: DeviceEndpoints,
     http: PiHttpClient,
+    rtspRecorder: RtspRecorder,
     isRecording: Boolean,
     onRecordingChange: (Boolean) -> Unit,
     laserOn: Boolean,
@@ -346,8 +355,10 @@ private fun PortraitTapoStyleView(
     val scope = rememberCoroutineScope()
 
     var lastDirectionLabel by remember { mutableStateOf("Center") }
-    var lastJoystickSendMs by remember { mutableStateOf(0L) }
-    var lastDragSendMs by remember { mutableStateOf(0L) }
+    var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
+    var lastDragSendMs by remember { mutableLongStateOf(0L) }
+
+    var recordingsList by remember { mutableStateOf<List<RecordingClip>>(emptyList()) }
 
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
@@ -356,6 +367,32 @@ private fun PortraitTapoStyleView(
     val blue = Color(0xFF3FA6FF)
 
     var activePanel by remember { mutableStateOf<String?>(null) }
+
+    // Setup the permission requester
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        // If any storage permission was granted, load the videos!
+        if (permissions.values.any { it }) {
+            scope.launch(Dispatchers.IO) {
+                recordingsList = getLocalRecordings(context)
+            }
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("Storage permission denied") }
+        }
+    }
+
+    // When the screen opens, ask for permissions immediately
+    LaunchedEffect(Unit) {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Android 13+
+            arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+        } else {
+            // Android 12 and below
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        permissionLauncher.launch(perms)
+    }
 
     Scaffold(
         containerColor = bg,
@@ -430,15 +467,14 @@ private fun PortraitTapoStyleView(
             ) {
                 IconButton(onClick = {
                     scope.launch {
-                        runCatching {
-                            val bytes = withContext(Dispatchers.IO) {
-                                http.snapshot(endpoints.controlBaseUrl, pairedPi)
-                            }
-                            saveSnapshotToGallery(context, bytes)
-                        }.onSuccess {
-                            snackbarHostState.showSnackbar("Snapshot saved to phone")
-                        }.onFailure {
-                            snackbarHostState.showSnackbar("Snapshot failed")
+                        snackbarHostState.showSnackbar("Capturing frame...")
+
+                        val success = takeRtspSnapshot(context, endpoints.rtspUrl)
+
+                        if (success) {
+                            snackbarHostState.showSnackbar("Snapshot saved to gallery")
+                        } else {
+                            snackbarHostState.showSnackbar("Failed to grab video frame")
                         }
                     }
                 }) {
@@ -473,16 +509,24 @@ private fun PortraitTapoStyleView(
                         runCatching {
                             withContext(Dispatchers.IO) {
                                 if (isRecording) {
-                                    http.stopRecording(endpoints.controlBaseUrl, pairedPi)
+                                    rtspRecorder.stopRecording()
                                 } else {
-                                    http.startRecording(endpoints.controlBaseUrl, pairedPi)
+                                    rtspRecorder.startRecording(endpoints.rtspUrl)
                                 }
                             }
-                        }.onSuccess { response ->
-                            onRecordingChange(response.recording)
+                        }.onSuccess {
+                            val newState = !isRecording
+                            onRecordingChange(newState)
+
+                            if (!newState) {
+                                scope.launch(Dispatchers.IO) {
+                                    kotlinx.coroutines.delay(500) // Buffer for MediaStore insertion
+                                    recordingsList = getLocalRecordings(context)
+                                }
+                            }
+
                             snackbarHostState.showSnackbar(
-                                if (response.recording) "Recording started"
-                                else "Recording stopped"
+                                if (newState) "Recording started" else "Recording saved to phone"
                             )
                         }.onFailure {
                             snackbarHostState.showSnackbar("Recording request failed")
@@ -559,7 +603,10 @@ private fun PortraitTapoStyleView(
                     Spacer(Modifier.height(22.dp))
 
                     if (panelName == "Playback & Download") {
-                        PlaybackAndDownloadSection(onOpenFullList = onOpenRecordings)
+                        PlaybackAndDownloadSection(
+                            clips = recordingsList,
+                            onOpenFullList = onOpenRecordings
+                        )
                     } else if (panelName == "Pan & Tilt") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -645,12 +692,6 @@ private fun PortraitTapoStyleView(
         }
     }
 }
-
-private data class RecordingClip(
-    val id: String,
-    val durationLabel: String,
-    val timeLabel: String
-)
 
 @Composable
 private fun PlaybackAndDownloadSection(
@@ -751,20 +792,5 @@ private fun directionLabelFromNormalized(x: Float, y: Float): String {
     }
 }
 
-private fun saveSnapshotToGallery(context: Context, bytes: ByteArray) {
-    val filename = "laser_snapshot_${System.currentTimeMillis()}.jpg"
 
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LaserPurrrsue")
-    }
 
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
-
-    resolver.openOutputStream(uri)?.use { stream ->
-        stream.write(bytes)
-        stream.flush()
-    }
-}

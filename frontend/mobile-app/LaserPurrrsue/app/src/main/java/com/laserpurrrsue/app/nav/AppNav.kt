@@ -1,7 +1,6 @@
 package com.laserpurrrsue.app.nav
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -15,6 +14,10 @@ import com.laserpurrrsue.app.ui.home.HomeDashboardScreen
 import com.laserpurrrsue.app.ui.login.LoginScreen
 import com.laserpurrrsue.app.ui.recordings.RecordingsScreen
 import com.laserpurrrsue.app.ui.signup.SignUpScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.laserpurrrsue.app.ui.control.MediaItem
+import com.laserpurrrsue.app.ui.control.getDeviceMedia
 
 private object Routes {
     const val LOGIN = "login"
@@ -131,13 +134,22 @@ fun AppNav() {
             )
         }
 
+
         composable(Routes.RECORDINGS) {
+            val context = LocalContext.current
+            var mediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    mediaList = getDeviceMedia(context)
+                }
+            }
+
             RecordingsScreen(
-                recordings = emptyList(),
+                mediaItems = mediaList,
                 onBack = {
                     navController.popBackStack()
-                },
-                onOpenRecording = { }
+                }
             )
         }
     }
