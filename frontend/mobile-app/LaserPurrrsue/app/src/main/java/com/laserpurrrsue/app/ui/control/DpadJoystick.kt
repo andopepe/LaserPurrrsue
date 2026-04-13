@@ -2,7 +2,13 @@ package com.laserpurrrsue.app.ui.control
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -13,7 +19,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,30 +35,38 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.*
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
- * Updated D-pad joystick:
- * - Outputs Polar Coordinates to onMove(radius, angle)
- * - radius: 0.0 to 1.0
- * - angle: 0 to 360 degrees (0° is Right, 90° is Up)
+ * Polar joystick output:
+ * - magnitude: 0.0 to 1.0
+ * - angleDeg: 0 to 360
+ *
+ * Angle convention:
+ * - 0°   = Right
+ * - 90°  = Up
+ * - 180° = Left
+ * - 270° = Down
  */
 @Composable
 fun DpadJoystick(
     size: Dp = 200.dp,
     deadzone: Float = 0.12f,
-    onMove: (radius: Float, angle: Float) -> Unit
+    showDebugOverlay: Boolean = true,
+    onMove: (magnitude: Float, angleDeg: Float) -> Unit
 ) {
     val density = LocalDensity.current
     val sizePx = with(density) { size.toPx() }
 
     var knob by remember { mutableStateOf(Offset.Zero) }
-
-    // State for the test coordinates display
-    var currentRadius by remember { mutableStateOf(0f) }
-    var currentAngle by remember { mutableStateOf(0f) }
+    var currentMagnitude by remember { mutableFloatStateOf(0f) }
+    var currentAngleDeg by remember { mutableFloatStateOf(0f) }
 
     val outer = Color(0xFF2F2F2F)
     val inner = Color(0xFF454545)
@@ -59,24 +78,23 @@ fun DpadJoystick(
         modifier = Modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        // Main Joystick Body
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
                 .background(outer)
-                .pointerInput(sizePx) {
+                .pointerInput(sizePx, deadzone) {
                     detectDragGestures(
                         onDragEnd = {
                             knob = Offset.Zero
-                            currentRadius = 0f
-                            currentAngle = 0f
+                            currentMagnitude = 0f
+                            currentAngleDeg = 0f
                             onMove(0f, 0f)
                         },
                         onDragCancel = {
                             knob = Offset.Zero
-                            currentRadius = 0f
-                            currentAngle = 0f
+                            currentMagnitude = 0f
+                            currentAngleDeg = 0f
                             onMove(0f, 0f)
                         }
                     ) { change, dragAmount ->
@@ -87,68 +105,102 @@ fun DpadJoystick(
                         val clamped = clampToCircle(next, radiusLimit)
                         knob = clamped
 
-                        // --- POLAR CALCULATIONS ---
-                        val r = (hypot(clamped.x, clamped.y) / radiusLimit).coerceIn(0f, 1f)
+                        val rawMagnitude =
+                            (hypot(clamped.x, clamped.y) / radiusLimit).coerceIn(0f, 1f)
 
-                        // Invert Y for atan2 because screen Y increases downwards
                         val angleRad = atan2(-clamped.y, clamped.x)
                         var angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat()
-                        if (angleDeg < 0) angleDeg += 360f
+                        if (angleDeg < 0f) angleDeg += 360f
 
-                        // Apply Deadzone
-                        val finalR = if (r < deadzone) 0f else r
+                        val finalMagnitude = if (rawMagnitude < deadzone) 0f else rawMagnitude
 
-                        currentRadius = finalR
-                        currentAngle = angleDeg
-                        onMove(finalR, angleDeg)
+                        currentMagnitude = finalMagnitude
+                        currentAngleDeg = angleDeg
+                        onMove(finalMagnitude, angleDeg)
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
-            // inner ring
             Box(
-                Modifier
+                modifier = Modifier
                     .fillMaxSize(0.62f)
                     .clip(CircleShape)
                     .background(inner)
             )
 
-            // cross divider lines
-            Box(Modifier.fillMaxSize().padding(size * 0.12f)) {
-                Box(Modifier.align(Alignment.Center).fillMaxWidth().height(2.dp).background(divider))
-                Box(Modifier.align(Alignment.Center).fillMaxHeight().width(2.dp).background(divider))
-            }
-
-            // Arrow Buttons (Mapping buttons to Polar)
-            IconButton(
-                onClick = { onMove(1f, 90f) }, // UP
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(size * 0.12f)
             ) {
-                Icon(Icons.Filled.KeyboardArrowUp, "Up", tint = arrowColor)
-            }
-
-            IconButton(
-                onClick = { onMove(1f, 180f) }, // LEFT
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp)
-            ) {
-                Icon(Icons.Filled.KeyboardArrowLeft, "Left", tint = arrowColor)
-            }
-
-            IconButton(
-                onClick = { onMove(1f, 0f) }, // RIGHT
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
-            ) {
-                Icon(Icons.Filled.KeyboardArrowRight, "Right", tint = arrowColor)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .size(height = 2.dp, width = Dp.Unspecified)
+                        .background(divider)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxHeight()
+                        .size(width = 2.dp, height = Dp.Unspecified)
+                        .background(divider)
+                )
             }
 
             IconButton(
-                onClick = { onMove(1f, 270f) }, // DOWN
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                onClick = {
+                    currentMagnitude = 1f
+                    currentAngleDeg = 90f
+                    onMove(1f, 90f)
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
             ) {
-                Icon(Icons.Filled.KeyboardArrowDown, "Down", tint = arrowColor)
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Up", tint = arrowColor)
             }
 
-            // Knob
+            IconButton(
+                onClick = {
+                    currentMagnitude = 1f
+                    currentAngleDeg = 180f
+                    onMove(1f, 180f)
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 10.dp)
+            ) {
+                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = arrowColor)
+            }
+
+            IconButton(
+                onClick = {
+                    currentMagnitude = 1f
+                    currentAngleDeg = 0f
+                    onMove(1f, 0f)
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+            ) {
+                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Right", tint = arrowColor)
+            }
+
+            IconButton(
+                onClick = {
+                    currentMagnitude = 1f
+                    currentAngleDeg = 270f
+                    onMove(1f, 270f)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+            ) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Down", tint = arrowColor)
+            }
+
             Box(
                 modifier = Modifier
                     .offset { IntOffset(knob.x.roundToInt(), knob.y.roundToInt()) }
@@ -158,29 +210,29 @@ fun DpadJoystick(
             )
         }
 
-        // --- TEST COORDINATES OVERLAY ---
-        // Displayed slightly above the joystick
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-40).dp)
-                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "R: ${"%.2f".format(currentRadius)}  θ: ${currentAngle.toInt()}°",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-            )
+        if (showDebugOverlay) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-40).dp)
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "M: ${"%.2f".format(currentMagnitude)}  θ: ${currentAngleDeg.toInt()}°",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
 
-private fun clampToCircle(p: Offset, radius: Float): Offset {
-    val d = sqrt(p.x * p.x + p.y * p.y)
-    if (d <= radius || d == 0f) return p
-    val s = radius / d
-    return Offset(p.x * s, p.y * s)
+private fun clampToCircle(point: Offset, radius: Float): Offset {
+    val distance = sqrt(point.x * point.x + point.y * point.y)
+    if (distance <= radius || distance == 0f) return point
+    val scale = radius / distance
+    return Offset(point.x * scale, point.y * scale)
 }

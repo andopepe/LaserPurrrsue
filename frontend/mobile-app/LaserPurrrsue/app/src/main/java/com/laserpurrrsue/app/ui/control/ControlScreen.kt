@@ -1,13 +1,15 @@
 package com.laserpurrrsue.app.ui.control
 
+import android.content.ContentValues
+import android.content.Context
 import android.content.res.Configuration
+import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -18,11 +20,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.laserpurrrsue.app.device.DeviceEndpoints
 import com.laserpurrrsue.app.device.PiEndpointResolver
-import com.laserpurrrsue.app.device.PiSessionClient
+import com.laserpurrrsue.app.device.http.AimRequest
+import com.laserpurrrsue.app.device.http.JoystickRequest
+import com.laserpurrrsue.app.device.http.PathPoint
+import com.laserpurrrsue.app.device.http.PiHttpClient
 import com.laserpurrrsue.app.pairing.PairedPi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,18 +44,18 @@ fun ControlScreen(
 ) {
     var speed by remember { mutableStateOf(0.6f) }
     var dragMode by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
 
     val orientation = LocalConfiguration.current.orientation
     val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val resolver = remember { PiEndpointResolver() }
-    val session = remember { PiSessionClient() }
+    val http = remember { PiHttpClient() }
 
     var endpoints by remember { mutableStateOf<DeviceEndpoints?>(null) }
     var resolveError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pairedPi) {
-        session.disconnect()
         resolveError = null
         endpoints = null
 
@@ -66,12 +72,7 @@ fun ControlScreen(
             resolveError = "Could not reach paired Pi"
         } else {
             endpoints = resolved
-            session.connect(resolved.wsUrl)
         }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { session.disconnect() }
     }
 
     if (pairedPi == null) {
@@ -91,16 +92,22 @@ fun ControlScreen(
 
     if (isLandscape) {
         LandscapeControlView(
-            rtspUrl = currentEndpoints.rtspUrl,
-            deviceLink = session,
+            pairedPi = pairedPi,
+            endpoints = currentEndpoints,
+            http = http,
+            isRecording = isRecording,
+            onRecordingChange = { isRecording = it },
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it }
         )
     } else {
         PortraitTapoStyleView(
-            rtspUrl = currentEndpoints.rtspUrl,
-            deviceLink = session,
+            pairedPi = pairedPi,
+            endpoints = currentEndpoints,
+            http = http,
+            isRecording = isRecording,
+            onRecordingChange = { isRecording = it },
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it },
@@ -113,15 +120,22 @@ fun ControlScreen(
 
 @Composable
 private fun LandscapeControlView(
-    rtspUrl: String,
-    deviceLink: PiSessionClient,
+    pairedPi: PairedPi,
+    endpoints: DeviceEndpoints,
+    http: PiHttpClient,
+    isRecording: Boolean,
+    onRecordingChange: (Boolean) -> Unit,
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var lastDir by remember { mutableStateOf("Center") }
+
+    var lastDirectionLabel by remember { mutableStateOf("Center") }
+    var lastJoystickSendMs by remember { mutableStateOf(0L) }
+    var lastDragSendMs by remember { mutableStateOf(0L) }
 
     Scaffold(
         containerColor = Color.Black,
@@ -133,20 +147,38 @@ private fun LandscapeControlView(
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            LiveRtspPlayer(rtspUrl = rtspUrl, modifier = Modifier.fillMaxSize())
+            LiveRtspPlayer(
+                rtspUrl = endpoints.rtspUrl,
+                modifier = Modifier.fillMaxSize()
+            )
 
             DragControlOverlay(
                 enabled = dragMode,
-                onMove = { x, y ->
-                    deviceLink.sendJoystick(x, y, speed)
-                    val dir = directionLabel(x, y)
-                    if (dir != "Center" && dir != lastDir) {
-                        lastDir = dir
-                        val msg =
-                            if (deviceLink.connected) "Drag: $dir (sent)"
-                            else "Drag: $dir (WS disconnected)"
-                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                onPoint = { x, y ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastDragSendMs < 50L) return@DragControlOverlay
+                    lastDragSendMs = now
+
+                    val dir = directionLabelFromNormalized(x, y)
+                    if (dir != "Center" && dir != lastDirectionLabel) {
+                        lastDirectionLabel = dir
+                        scope.launch { snackbarHostState.showSnackbar("Drag: $dir") }
                     }
+
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                http.aim(
+                                    endpoints.controlBaseUrl,
+                                    pairedPi,
+                                    AimRequest(x = x, y = y, speed = speed)
+                                )
+                            }
+                        }
+                    }
+                },
+                onPathComplete = { _ ->
+                    // no-op for normal drag mode for now
                 }
             )
 
@@ -160,17 +192,55 @@ private fun LandscapeControlView(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 IconButton(onClick = {
-                    deviceLink.snapshot()
-                    scope.launch { snackbarHostState.showSnackbar("Snapshot requested") }
+                    scope.launch {
+                        runCatching {
+                            val bytes = withContext(Dispatchers.IO) {
+                                http.snapshot(endpoints.controlBaseUrl, pairedPi)
+                            }
+                            saveSnapshotToGallery(context, bytes)
+                        }.onSuccess {
+                            snackbarHostState.showSnackbar("Snapshot saved to phone")
+                        }.onFailure {
+                            snackbarHostState.showSnackbar("Snapshot failed")
+                        }
+                    }
                 }) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = Color.White)
+                    Icon(
+                        Icons.Filled.CameraAlt,
+                        contentDescription = "Snapshot",
+                        tint = Color.White
+                    )
                 }
 
                 Spacer(Modifier.height(18.dp))
 
-                IconButton(onClick = { deviceLink.toggleRecording() }) {
-                    val tint = if (deviceLink.recording) Color(0xFFFF5252) else Color.White
-                    Icon(Icons.Filled.Videocam, contentDescription = "Record", tint = tint)
+                IconButton(onClick = {
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                if (isRecording) {
+                                    http.stopRecording(endpoints.controlBaseUrl, pairedPi)
+                                } else {
+                                    http.startRecording(endpoints.controlBaseUrl, pairedPi)
+                                }
+                            }
+                        }.onSuccess { response ->
+                            onRecordingChange(response.recording)
+                            snackbarHostState.showSnackbar(
+                                if (response.recording) "Recording started"
+                                else "Recording stopped"
+                            )
+                        }.onFailure {
+                            snackbarHostState.showSnackbar("Recording request failed")
+                        }
+                    }
+                }) {
+                    val tint = if (isRecording) Color(0xFFFF5252) else Color.White
+                    Icon(
+                        Icons.Filled.Videocam,
+                        contentDescription = "Record",
+                        tint = tint
+                    )
                 }
 
                 Spacer(Modifier.height(18.dp))
@@ -189,15 +259,30 @@ private fun LandscapeControlView(
                         .align(Alignment.CenterStart)
                         .padding(start = 90.dp)
                 ) {
-                    DpadJoystick(size = 260.dp) { x, y ->
-                        deviceLink.sendJoystick(x, y, speed)
-                        val dir = directionLabel(x, y)
-                        if (dir != "Center" && dir != lastDir) {
-                            lastDir = dir
-                            val msg =
-                                if (deviceLink.connected) "Joystick: $dir (sent)"
-                                else "Joystick: $dir (WS disconnected)"
-                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                    DpadJoystick(size = 260.dp) { magnitude, angleDeg ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastJoystickSendMs < 50L) return@DpadJoystick
+                        lastJoystickSendMs = now
+
+                        val dir = directionLabelFromPolar(magnitude, angleDeg)
+                        if (dir != "Center" && dir != lastDirectionLabel) {
+                            lastDirectionLabel = dir
+                            scope.launch { snackbarHostState.showSnackbar("Joystick: $dir") }
+                        }
+
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    http.joystick(
+                                        endpoints.controlBaseUrl,
+                                        pairedPi,
+                                        JoystickRequest(
+                                            angleDeg = angleDeg,
+                                            magnitude = magnitude
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -209,8 +294,11 @@ private fun LandscapeControlView(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PortraitTapoStyleView(
-    rtspUrl: String,
-    deviceLink: PiSessionClient,
+    pairedPi: PairedPi,
+    endpoints: DeviceEndpoints,
+    http: PiHttpClient,
+    isRecording: Boolean,
+    onRecordingChange: (Boolean) -> Unit,
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit,
@@ -218,9 +306,13 @@ private fun PortraitTapoStyleView(
     onBack: () -> Unit,
     onOpenRecordings: () -> Unit
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var lastDir by remember { mutableStateOf("Center") }
+
+    var lastDirectionLabel by remember { mutableStateOf("Center") }
+    var lastJoystickSendMs by remember { mutableStateOf(0L) }
+    var lastDragSendMs by remember { mutableStateOf(0L) }
 
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
@@ -241,17 +333,7 @@ private fun PortraitTapoStyleView(
                     navigationIconContentColor = text,
                     actionIconContentColor = text
                 ),
-                title = { Text("Laser Control", fontWeight = FontWeight.SemiBold) },
-//                navigationIcon = {
-//                    IconButton(onClick = onBack) {
-//                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-//                    }
-//                },
-//                actions = {
-//                    IconButton(onClick = { }) {
-//                        Icon(Icons.Filled.Tune, contentDescription = "Settings")
-//                    }
-//                }
+                title = { Text("Laser Control", fontWeight = FontWeight.SemiBold) }
             )
         }
     ) { pad ->
@@ -267,20 +349,38 @@ private fun PortraitTapoStyleView(
                     .weight(1f)
                     .background(Color.Black)
             ) {
-                LiveRtspPlayer(rtspUrl = rtspUrl, modifier = Modifier.fillMaxSize())
+                LiveRtspPlayer(
+                    rtspUrl = endpoints.rtspUrl,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 DragControlOverlay(
                     enabled = dragMode,
-                    onMove = { x, y ->
-                        deviceLink.sendJoystick(x, y, speed)
-                        val dir = directionLabel(x, y)
-                        if (dir != "Center" && dir != lastDir) {
-                            lastDir = dir
-                            val msg =
-                                if (deviceLink.connected) "Drag: $dir (sent)"
-                                else "Drag: $dir (WS disconnected)"
-                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                    onPoint = { x, y ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastDragSendMs < 50L) return@DragControlOverlay
+                        lastDragSendMs = now
+
+                        val dir = directionLabelFromNormalized(x, y)
+                        if (dir != "Center" && dir != lastDirectionLabel) {
+                            lastDirectionLabel = dir
+                            scope.launch { snackbarHostState.showSnackbar("Drag: $dir") }
                         }
+
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    http.aim(
+                                        endpoints.controlBaseUrl,
+                                        pairedPi,
+                                        AimRequest(x = x, y = y, speed = speed)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onPathComplete = { _ ->
+                        // no-op for normal drag mode for now
                     }
                 )
             }
@@ -294,13 +394,44 @@ private fun PortraitTapoStyleView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = {
-                    deviceLink.snapshot()
-                    scope.launch { snackbarHostState.showSnackbar("Snapshot requested") }
+                    scope.launch {
+                        runCatching {
+                            val bytes = withContext(Dispatchers.IO) {
+                                http.snapshot(endpoints.controlBaseUrl, pairedPi)
+                            }
+                            saveSnapshotToGallery(context, bytes)
+                        }.onSuccess {
+                            snackbarHostState.showSnackbar("Snapshot saved to phone")
+                        }.onFailure {
+                            snackbarHostState.showSnackbar("Snapshot failed")
+                        }
+                    }
                 }) {
                     Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = text)
                 }
-                IconButton(onClick = { deviceLink.toggleRecording() }) {
-                    val tint = if (deviceLink.recording) Color(0xFFFF5252) else text
+
+                IconButton(onClick = {
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                if (isRecording) {
+                                    http.stopRecording(endpoints.controlBaseUrl, pairedPi)
+                                } else {
+                                    http.startRecording(endpoints.controlBaseUrl, pairedPi)
+                                }
+                            }
+                        }.onSuccess { response ->
+                            onRecordingChange(response.recording)
+                            snackbarHostState.showSnackbar(
+                                if (response.recording) "Recording started"
+                                else "Recording stopped"
+                            )
+                        }.onFailure {
+                            snackbarHostState.showSnackbar("Recording request failed")
+                        }
+                    }
+                }) {
+                    val tint = if (isRecording) Color(0xFFFF5252) else text
                     Icon(Icons.Filled.Videocam, contentDescription = "Record", tint = tint)
                 }
             }
@@ -343,7 +474,9 @@ private fun PortraitTapoStyleView(
                         TextButton(
                             onClick = { activePanel = null },
                             colors = ButtonDefaults.textButtonColors(contentColor = Color.Gray)
-                        ) { Text("X") }
+                        ) {
+                            Text("X")
+                        }
 
                         Spacer(Modifier.weight(1f))
 
@@ -395,15 +528,30 @@ private fun PortraitTapoStyleView(
                         Spacer(Modifier.height(16.dp))
 
                         if (!dragMode) {
-                            DpadJoystick(size = 230.dp) { x, y ->
-                                deviceLink.sendJoystick(x, y, speed)
-                                val dir = directionLabel(x, y)
-                                if (dir != "Center" && dir != lastDir) {
-                                    lastDir = dir
-                                    val msg =
-                                        if (deviceLink.connected) "Joystick: $dir (sent)"
-                                        else "Joystick: $dir (WS disconnected)"
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                            DpadJoystick(size = 230.dp) { magnitude, angleDeg ->
+                                val now = System.currentTimeMillis()
+                                if (now - lastJoystickSendMs < 50L) return@DpadJoystick
+                                lastJoystickSendMs = now
+
+                                val dir = directionLabelFromPolar(magnitude, angleDeg)
+                                if (dir != "Center" && dir != lastDirectionLabel) {
+                                    lastDirectionLabel = dir
+                                    scope.launch { snackbarHostState.showSnackbar("Joystick: $dir") }
+                                }
+
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            http.joystick(
+                                                endpoints.controlBaseUrl,
+                                                pairedPi,
+                                                JoystickRequest(
+                                                    angleDeg = angleDeg,
+                                                    magnitude = magnitude
+                                                )
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -429,8 +577,8 @@ private fun PortraitTapoStyleView(
                         )
 
                         Text(
-                            "WS: ${deviceLink.statusText}",
-                            color = if (deviceLink.connected) Color(0xFF62D26F) else Color(0xFFFF6B6B),
+                            "HTTP Control Ready",
+                            color = Color(0xFF62D26F),
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -510,15 +658,30 @@ private fun PlaybackAndDownloadSection(
     }
 }
 
-private fun directionLabel(x: Float, y: Float): String {
+private fun directionLabelFromPolar(magnitude: Float, angleDeg: Float): String {
+    if (magnitude < 0.1f) return "Center"
+
+    return when {
+        angleDeg >= 337.5f || angleDeg < 22.5f -> "Right"
+        angleDeg < 67.5f -> "Up-Right"
+        angleDeg < 112.5f -> "Up"
+        angleDeg < 157.5f -> "Up-Left"
+        angleDeg < 202.5f -> "Left"
+        angleDeg < 247.5f -> "Down-Left"
+        angleDeg < 292.5f -> "Down"
+        else -> "Down-Right"
+    }
+}
+
+private fun directionLabelFromNormalized(x: Float, y: Float): String {
     val dx = when {
-        x > 0.35f -> "Right"
-        x < -0.35f -> "Left"
+        x > 0.65f -> "Right"
+        x < 0.35f -> "Left"
         else -> ""
     }
     val dy = when {
-        y > 0.35f -> "Up"
-        y < -0.35f -> "Down"
+        y > 0.65f -> "Up"
+        y < 0.35f -> "Down"
         else -> ""
     }
 
@@ -527,5 +690,23 @@ private fun directionLabel(x: Float, y: Float): String {
         dx.isNotEmpty() -> dx
         dy.isNotEmpty() -> dy
         else -> "Center"
+    }
+}
+
+private fun saveSnapshotToGallery(context: Context, bytes: ByteArray) {
+    val filename = "laser_snapshot_${System.currentTimeMillis()}.jpg"
+
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LaserPurrrsue")
+    }
+
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+
+    resolver.openOutputStream(uri)?.use { stream ->
+        stream.write(bytes)
+        stream.flush()
     }
 }

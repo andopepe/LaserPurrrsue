@@ -3,7 +3,10 @@ package com.laserpurrrsue.app.ui.control
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,17 +16,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.laserpurrrsue.app.device.http.PathPoint
+import kotlin.math.abs
 
 @Composable
 fun DragControlOverlay(
     enabled: Boolean,
-    onMove: (x: Float, y: Float) -> Unit
+    onPoint: (x: Float, y: Float) -> Unit,
+    onPathComplete: (points: List<PathPoint>) -> Unit,
+    minPointDelta: Float = 0.01f
 ) {
-    // Stores the raw pixel position for drawing the UI circle
     var touchPoint by remember { mutableStateOf<Offset?>(null) }
-
-    // Stores the calculated 0-100 coordinates for the test display
-    var displayCoords by remember { mutableStateOf(Pair(0f, 0f)) }
+    var displayCoords by remember { mutableStateOf(PathPoint(0f, 0f)) }
+    val pathPoints = remember { mutableStateListOf<PathPoint>() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Canvas(
@@ -31,50 +36,68 @@ fun DragControlOverlay(
                 .fillMaxSize()
                 .pointerInput(enabled) {
                     if (!enabled) return@pointerInput
+
                     detectDragGestures(
                         onDragStart = { offset ->
                             touchPoint = offset
-                            val coords = calculateCoordinates(offset, size.width.toFloat(), size.height.toFloat())
-                            displayCoords = coords
-                            onMove(coords.first, coords.second)
+                            pathPoints.clear()
+
+                            val point = normalizePointBottomLeft(
+                                offset,
+                                size.width.toFloat(),
+                                size.height.toFloat()
+                            )
+
+                            displayCoords = point
+                            pathPoints.add(point)
+                            onPoint(point.x, point.y)
                         },
                         onDrag = { change, _ ->
                             change.consume()
                             touchPoint = change.position
-                            val coords = calculateCoordinates(change.position, size.width.toFloat(), size.height.toFloat())
-                            displayCoords = coords
-                            onMove(coords.first, coords.second)
+
+                            val point = normalizePointBottomLeft(
+                                change.position,
+                                size.width.toFloat(),
+                                size.height.toFloat()
+                            )
+
+                            displayCoords = point
+                            onPoint(point.x, point.y)
+
+                            val last = pathPoints.lastOrNull()
+                            if (last == null || shouldAddPoint(last, point, minPointDelta)) {
+                                pathPoints.add(point)
+                            }
                         },
                         onDragEnd = {
                             touchPoint = null
-                            // Optional: Reset to 0,0 or keep last position?
-                            // Usually for lasers, 0,0 at bottom-left is a corner.
-                            onMove(0f, 0f)
+                            if (pathPoints.isNotEmpty()) {
+                                onPathComplete(pathPoints.toList())
+                            }
                         },
                         onDragCancel = {
                             touchPoint = null
-                            onMove(0f, 0f)
                         }
                     )
                 }
         ) {
             val point = touchPoint
             if (enabled && point != null) {
-                // Visual feedback for the user's finger
                 drawCircle(
                     color = Color.White.copy(alpha = 0.22f),
                     radius = 50f,
                     center = point
                 )
                 drawCircle(
-                    color = Color.Red.copy(alpha = 0.8f), // Changed to Red for "Laser" feel
+                    color = Color.Red.copy(alpha = 0.8f),
                     radius = 16f,
                     center = point
                 )
             }
         }
 
-        // --- TEST OVERLAY ---
+        // Debug overlay
         if (enabled && touchPoint != null) {
             Column(
                 modifier = Modifier
@@ -84,14 +107,19 @@ fun DragControlOverlay(
                     .padding(8.dp)
             ) {
                 Text(
-                    text = "X: ${"%.1f".format(displayCoords.first)}",
+                    text = "X: ${"%.3f".format(displayCoords.x)}",
                     color = Color.Green,
                     fontSize = 18.sp
                 )
                 Text(
-                    text = "Y: ${"%.1f".format(displayCoords.second)}",
+                    text = "Y: ${"%.3f".format(displayCoords.y)}",
                     color = Color.Green,
                     fontSize = 18.sp
+                )
+                Text(
+                    text = "Points: ${pathPoints.size}",
+                    color = Color.Cyan,
+                    fontSize = 16.sp
                 )
             }
         }
@@ -99,13 +127,25 @@ fun DragControlOverlay(
 }
 
 /**
- * Maps raw screen pixels to a 0-100 scale
- * Origin (0,0) is Bottom-Left
+ * Bottom-left origin normalization:
+ * (0,0) = bottom-left
+ * (1,1) = top-right
  */
-private fun calculateCoordinates(offset: Offset, width: Float, height: Float): Pair<Float, Float> {
-    val nx = (offset.x / width * 100f).coerceIn(0f, 100f)
-    // Flip Y: (Total Height - Current Y) / Total Height
-    val ny = ((height - offset.y) / height * 100f).coerceIn(0f, 100f)
+private fun normalizePointBottomLeft(
+    offset: Offset,
+    width: Float,
+    height: Float
+): PathPoint {
+    val x = (offset.x / width).coerceIn(0f, 1f)
+    val y = ((height - offset.y) / height).coerceIn(0f, 1f)
+    return PathPoint(x = x, y = y)
+}
 
-    return Pair(nx, ny)
+private fun shouldAddPoint(
+    last: PathPoint,
+    current: PathPoint,
+    minDelta: Float
+): Boolean {
+    return abs(current.x - last.x) >= minDelta ||
+        abs(current.y - last.y) >= minDelta
 }
