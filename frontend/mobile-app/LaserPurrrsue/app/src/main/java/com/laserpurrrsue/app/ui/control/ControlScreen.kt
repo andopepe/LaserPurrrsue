@@ -9,8 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.*
@@ -177,28 +175,6 @@ private fun LandscapeControlView(
 
                 Spacer(Modifier.height(18.dp))
 
-                IconButton(onClick = {
-                    deviceLink.toggleMute()
-                    val msg = if (deviceLink.muted) "Muted" else "Unmuted"
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                }) {
-                    val tint = if (deviceLink.muted) Color(0xFFFFC107) else Color.White
-                    Icon(Icons.Filled.MicOff, contentDescription = "Mute", tint = tint)
-                }
-
-                Spacer(Modifier.height(18.dp))
-
-                IconButton(onClick = {
-                    deviceLink.toggleCall()
-                    val msg = if (deviceLink.inCall) "Call started" else "Call ended"
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                }) {
-                    val tint = if (deviceLink.inCall) Color(0xFF4CAF50) else Color.White
-                    Icon(Icons.Filled.Call, contentDescription = "Call", tint = tint)
-                }
-
-                Spacer(Modifier.height(18.dp))
-
                 TextButton(onClick = { onDragModeChange(!dragMode) }) {
                     Text(
                         if (dragMode) "Drag ON" else "Drag OFF",
@@ -266,16 +242,16 @@ private fun PortraitTapoStyleView(
                     actionIconContentColor = text
                 ),
                 title = { Text("Laser Control", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { }) {
-                        Icon(Icons.Filled.Tune, contentDescription = "Settings")
-                    }
-                }
+//                navigationIcon = {
+//                    IconButton(onClick = onBack) {
+//                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+//                    }
+//                },
+//                actions = {
+//                    IconButton(onClick = { }) {
+//                        Icon(Icons.Filled.Tune, contentDescription = "Settings")
+//                    }
+//                }
             )
         }
     ) { pad ->
@@ -326,22 +302,6 @@ private fun PortraitTapoStyleView(
                 IconButton(onClick = { deviceLink.toggleRecording() }) {
                     val tint = if (deviceLink.recording) Color(0xFFFF5252) else text
                     Icon(Icons.Filled.Videocam, contentDescription = "Record", tint = tint)
-                }
-                IconButton(onClick = {
-                    deviceLink.toggleMute()
-                    val msg = if (deviceLink.muted) "Muted" else "Unmuted"
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                }) {
-                    val tint = if (deviceLink.muted) Color(0xFFFFC107) else text
-                    Icon(Icons.Filled.MicOff, contentDescription = "Mute", tint = tint)
-                }
-                IconButton(onClick = {
-                    deviceLink.toggleCall()
-                    val msg = if (deviceLink.inCall) "Call started" else "Call ended"
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                }) {
-                    val tint = if (deviceLink.inCall) Color(0xFF4CAF50) else text
-                    Icon(Icons.Filled.Call, contentDescription = "Call", tint = tint)
                 }
             }
 
