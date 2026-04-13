@@ -22,15 +22,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.laserpurrrsue.app.DeviceLink
+import com.laserpurrrsue.app.device.DeviceEndpoints
+import com.laserpurrrsue.app.device.PiEndpointResolver
+import com.laserpurrrsue.app.device.PiSessionClient
+import com.laserpurrrsue.app.pairing.PairedPi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlScreen(
-    rtspUrl: String,
-    wsUrl: String,
-    deviceLink: DeviceLink,
+    pairedPi: PairedPi?,
     onBack: () -> Unit,
     onEndSession: (totalMoves: Int, safetyStops: Int) -> Unit,
     onOpenRecordings: () -> Unit
@@ -41,24 +44,65 @@ fun ControlScreen(
     val orientation = LocalConfiguration.current.orientation
     val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    LaunchedEffect(wsUrl) {
-        if (!deviceLink.connected) deviceLink.connect(wsUrl)
+    val resolver = remember { PiEndpointResolver() }
+    val session = remember { PiSessionClient() }
+
+    var endpoints by remember { mutableStateOf<DeviceEndpoints?>(null) }
+    var resolveError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pairedPi) {
+        session.disconnect()
+        resolveError = null
+        endpoints = null
+
+        if (pairedPi == null) {
+            resolveError = "No paired device"
+            return@LaunchedEffect
+        }
+
+        val resolved = withContext(Dispatchers.IO) {
+            resolver.resolve(pairedPi)
+        }
+
+        if (resolved == null) {
+            resolveError = "Could not reach paired Pi"
+        } else {
+            endpoints = resolved
+            session.connect(resolved.wsUrl)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { session.disconnect() }
+    }
+
+    if (pairedPi == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("No paired device")
+        }
+        return
+    }
+
+    val currentEndpoints = endpoints
+    if (currentEndpoints == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(resolveError ?: "Resolving Pi connection…")
+        }
+        return
     }
 
     if (isLandscape) {
         LandscapeControlView(
-            rtspUrl = "rtsp://"+rtspUrl+":8554/cam",
-            wsUrl = wsUrl,
-            deviceLink = deviceLink,
+            rtspUrl = currentEndpoints.rtspUrl,
+            deviceLink = session,
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it }
         )
     } else {
         PortraitTapoStyleView(
-            rtspUrl = "rtsp://"+rtspUrl+":8554/cam",
-            wsUrl = wsUrl,
-            deviceLink = deviceLink,
+            rtspUrl = currentEndpoints.rtspUrl,
+            deviceLink = session,
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it },
@@ -69,13 +113,10 @@ fun ControlScreen(
     }
 }
 
-/* -------------------- LANDSCAPE: video + joystick/drag overlay -------------------- */
-
 @Composable
 private fun LandscapeControlView(
     rtspUrl: String,
-    wsUrl: String,
-    deviceLink: DeviceLink,
+    deviceLink: PiSessionClient,
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit
@@ -83,10 +124,6 @@ private fun LandscapeControlView(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var lastDir by remember { mutableStateOf("Center") }
-
-    LaunchedEffect(wsUrl) {
-        if (!deviceLink.connected) deviceLink.connect(wsUrl)
-    }
 
     Scaffold(
         containerColor = Color.Black,
@@ -98,20 +135,12 @@ private fun LandscapeControlView(
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            if (rtspUrl.isNotBlank()) {
-                LiveRtspPlayer(rtspUrl = rtspUrl, modifier = Modifier.fillMaxSize())
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("RTSP URL not set", color = Color.White)
-                }
-            }
+            LiveRtspPlayer(rtspUrl = rtspUrl, modifier = Modifier.fillMaxSize())
 
-            // Drag overlay over video
             DragControlOverlay(
                 enabled = dragMode,
                 onMove = { x, y ->
                     deviceLink.sendJoystick(x, y, speed)
-
                     val dir = directionLabel(x, y)
                     if (dir != "Center" && dir != lastDir) {
                         lastDir = dir
@@ -123,7 +152,6 @@ private fun LandscapeControlView(
                 }
             )
 
-            // Right sidebar
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -179,7 +207,6 @@ private fun LandscapeControlView(
                 }
             }
 
-            // Joystick only if drag mode OFF
             if (!dragMode) {
                 Column(
                     modifier = Modifier
@@ -188,7 +215,6 @@ private fun LandscapeControlView(
                 ) {
                     DpadJoystick(size = 260.dp) { x, y ->
                         deviceLink.sendJoystick(x, y, speed)
-
                         val dir = directionLabel(x, y)
                         if (dir != "Center" && dir != lastDir) {
                             lastDir = dir
@@ -204,14 +230,11 @@ private fun LandscapeControlView(
     }
 }
 
-/* -------------------- PORTRAIT: Tapo-like layout -------------------- */
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PortraitTapoStyleView(
     rtspUrl: String,
-    wsUrl: String,
-    deviceLink: DeviceLink,
+    deviceLink: PiSessionClient,
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit,
@@ -242,7 +265,7 @@ private fun PortraitTapoStyleView(
                     navigationIconContentColor = text,
                     actionIconContentColor = text
                 ),
-                title = { Text("Porch Cam", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Laser Control", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
@@ -262,27 +285,18 @@ private fun PortraitTapoStyleView(
                 .fillMaxSize()
                 .background(bg)
         ) {
-            // VIDEO
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .background(Color.Black)
             ) {
-                if (rtspUrl.isNotBlank()) {
-                    LiveRtspPlayer(rtspUrl = rtspUrl, modifier = Modifier.fillMaxSize())
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("RTSP URL not set", color = Color.White)
-                    }
-                }
+                LiveRtspPlayer(rtspUrl = rtspUrl, modifier = Modifier.fillMaxSize())
 
-                // Drag overlay on top of video
                 DragControlOverlay(
                     enabled = dragMode,
                     onMove = { x, y ->
                         deviceLink.sendJoystick(x, y, speed)
-
                         val dir = directionLabel(x, y)
                         if (dir != "Center" && dir != lastDir) {
                             lastDir = dir
@@ -295,7 +309,6 @@ private fun PortraitTapoStyleView(
                 )
             }
 
-            // ICON ROW
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -332,7 +345,6 @@ private fun PortraitTapoStyleView(
                 }
             }
 
-            // MODE ROW
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -354,7 +366,6 @@ private fun PortraitTapoStyleView(
                 }
             }
 
-            // BOTTOM PANEL
             activePanel?.let { panelName ->
                 Column(
                     modifier = Modifier
@@ -426,7 +437,6 @@ private fun PortraitTapoStyleView(
                         if (!dragMode) {
                             DpadJoystick(size = 230.dp) { x, y ->
                                 deviceLink.sendJoystick(x, y, speed)
-
                                 val dir = directionLabel(x, y)
                                 if (dir != "Center" && dir != lastDir) {
                                     lastDir = dir
@@ -463,16 +473,6 @@ private fun PortraitTapoStyleView(
                             color = if (deviceLink.connected) Color(0xFF62D26F) else Color(0xFFFF6B6B),
                             style = MaterialTheme.typography.bodySmall
                         )
-
-                        if (!deviceLink.connected) {
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = { deviceLink.connect(wsUrl) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Reconnect")
-                            }
-                        }
                     }
                 }
             }
@@ -491,9 +491,7 @@ private fun PlaybackAndDownloadSection(
     clips: List<RecordingClip> = emptyList(),
     onOpenFullList: () -> Unit = {}
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -518,13 +516,9 @@ private fun PlaybackAndDownloadSection(
                 style = MaterialTheme.typography.bodySmall
             )
         } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(clips) { clip ->
-                    Column(
-                        modifier = Modifier.width(140.dp)
-                    ) {
+                    Column(modifier = Modifier.width(140.dp)) {
                         Box(
                             modifier = Modifier
                                 .height(80.dp)
