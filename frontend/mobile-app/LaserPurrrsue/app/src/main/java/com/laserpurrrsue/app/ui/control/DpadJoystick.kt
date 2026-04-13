@@ -4,17 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +37,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.atan2
@@ -43,17 +44,6 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/**
- * Polar joystick output:
- * - magnitude: 0.0 to 1.0
- * - angleDeg: 0 to 360
- *
- * Angle convention:
- * - 0°   = Right
- * - 90°  = Up
- * - 180° = Left
- * - 270° = Down
- */
 @Composable
 fun DpadJoystick(
     size: Dp = 200.dp,
@@ -74,10 +64,15 @@ fun DpadJoystick(
     val arrowColor = Color(0xFF4FA8FF)
     val divider = Color(0xFF1E1E1E)
 
+
     Box(
-        modifier = Modifier.size(size),
+        modifier = Modifier
+            .size(size)
+            .aspectRatio(1f),
         contentAlignment = Alignment.Center
     ) {
+
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -121,6 +116,7 @@ fun DpadJoystick(
                 },
             contentAlignment = Alignment.Center
         ) {
+
             Box(
                 modifier = Modifier
                     .fillMaxSize(0.62f)
@@ -172,7 +168,7 @@ fun DpadJoystick(
                     .align(Alignment.CenterStart)
                     .padding(start = 10.dp)
             ) {
-                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = arrowColor)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = arrowColor)
             }
 
             IconButton(
@@ -185,7 +181,7 @@ fun DpadJoystick(
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp)
             ) {
-                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Right", tint = arrowColor)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Right", tint = arrowColor)
             }
 
             IconButton(

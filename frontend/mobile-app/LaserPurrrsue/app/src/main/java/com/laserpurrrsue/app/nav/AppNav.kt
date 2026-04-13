@@ -125,16 +125,13 @@ fun AppNav() {
                 onBack = {
                     navController.popBackStack()
                 },
-                onEndSession = { _, _ ->
-                    navController.popBackStack()
-                },
                 onOpenRecordings = {
                     navController.navigate(Routes.RECORDINGS)
                 }
             )
         }
 
-
+        // --- UPDATED RECORDINGS ROUTE ---
         composable(Routes.RECORDINGS) {
             val context = LocalContext.current
             var mediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }

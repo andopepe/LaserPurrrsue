@@ -3,8 +3,6 @@ package com.laserpurrrsue.app.ui.control
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -27,23 +25,17 @@ import com.laserpurrrsue.app.device.http.JoystickRequest
 import com.laserpurrrsue.app.device.http.PiHttpClient
 import com.laserpurrrsue.app.pairing.PairedPi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlScreen(
     pairedPi: PairedPi?,
     onBack: () -> Unit,
-    onEndSession: (totalMoves: Int, safetyStops: Int) -> Unit,
     onOpenRecordings: () -> Unit
 ) {
-    var speed by remember { mutableStateOf(0.6f) }
+    var speed by remember { mutableFloatStateOf(0.6f) }
     var dragMode by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var laserOn by remember { mutableStateOf(false) }
@@ -147,8 +139,8 @@ private fun LandscapeControlView(
     val scope = rememberCoroutineScope()
 
     var lastDirectionLabel by remember { mutableStateOf("Center") }
-    var lastJoystickSendMs by remember { mutableStateOf(0L) }
-    var lastDragSendMs by remember { mutableStateOf(0L) }
+    var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
+    var lastDragSendMs by remember { mutableLongStateOf(0L) }
 
     Scaffold(
         containerColor = Color.Black,
@@ -171,13 +163,6 @@ private fun LandscapeControlView(
                     val now = System.currentTimeMillis()
                     if (now - lastDragSendMs < 50L) return@DragControlOverlay
                     lastDragSendMs = now
-
-                    val dir = directionLabelFromNormalized(x, y)
-                    if (dir != "Center" && dir != lastDirectionLabel) {
-                        lastDirectionLabel = dir
-                        scope.launch { snackbarHostState.showSnackbar("Drag: $dir") }
-                    }
-
                     scope.launch {
                         runCatching {
                             withContext(Dispatchers.IO) {
@@ -206,15 +191,12 @@ private fun LandscapeControlView(
             ) {
                 IconButton(onClick = {
                     scope.launch {
-                        runCatching {
-                            val bytes = withContext(Dispatchers.IO) {
-                                http.snapshot(endpoints.controlBaseUrl, pairedPi)
-                            }
-                            saveSnapshotToGallery(context, bytes)
-                        }.onSuccess {
-                            snackbarHostState.showSnackbar("Snapshot saved to phone")
-                        }.onFailure {
-                            snackbarHostState.showSnackbar("Snapshot failed")
+                        snackbarHostState.showSnackbar("Capturing frame...")
+                        val success = takeRtspSnapshot(context, endpoints.rtspUrl)
+                        if (success) {
+                            snackbarHostState.showSnackbar("Snapshot saved to gallery")
+                        } else {
+                            snackbarHostState.showSnackbar("Failed to grab video frame")
                         }
                     }
                 }) {
@@ -305,12 +287,6 @@ private fun LandscapeControlView(
                         if (now - lastJoystickSendMs < 50L) return@DpadJoystick
                         lastJoystickSendMs = now
 
-                        val dir = directionLabelFromPolar(magnitude, angleDeg)
-                        if (dir != "Center" && dir != lastDirectionLabel) {
-                            lastDirectionLabel = dir
-                            scope.launch { snackbarHostState.showSnackbar("Joystick: $dir") }
-                        }
-
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
@@ -354,11 +330,9 @@ private fun PortraitTapoStyleView(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var lastDirectionLabel by remember { mutableStateOf("Center") }
+//    var lastDirectionLabel by remember { mutableStateOf("Center") }
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
     var lastDragSendMs by remember { mutableLongStateOf(0L) }
-
-    var recordingsList by remember { mutableStateOf<List<RecordingClip>>(emptyList()) }
 
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
@@ -367,32 +341,6 @@ private fun PortraitTapoStyleView(
     val blue = Color(0xFF3FA6FF)
 
     var activePanel by remember { mutableStateOf<String?>(null) }
-
-    // Setup the permission requester
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        // If any storage permission was granted, load the videos!
-        if (permissions.values.any { it }) {
-            scope.launch(Dispatchers.IO) {
-                recordingsList = getLocalRecordings(context)
-            }
-        } else {
-            scope.launch { snackbarHostState.showSnackbar("Storage permission denied") }
-        }
-    }
-
-    // When the screen opens, ask for permissions immediately
-    LaunchedEffect(Unit) {
-        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            // Android 13+
-            arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
-        } else {
-            // Android 12 and below
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }
-        permissionLauncher.launch(perms)
-    }
 
     Scaffold(
         containerColor = bg,
@@ -432,12 +380,6 @@ private fun PortraitTapoStyleView(
                         val now = System.currentTimeMillis()
                         if (now - lastDragSendMs < 50L) return@DragControlOverlay
                         lastDragSendMs = now
-
-                        val dir = directionLabelFromNormalized(x, y)
-                        if (dir != "Center" && dir != lastDirectionLabel) {
-                            lastDirectionLabel = dir
-                            scope.launch { snackbarHostState.showSnackbar("Drag: $dir") }
-                        }
 
                         scope.launch {
                             runCatching {
@@ -518,13 +460,6 @@ private fun PortraitTapoStyleView(
                             val newState = !isRecording
                             onRecordingChange(newState)
 
-                            if (!newState) {
-                                scope.launch(Dispatchers.IO) {
-                                    kotlinx.coroutines.delay(500) // Buffer for MediaStore insertion
-                                    recordingsList = getLocalRecordings(context)
-                                }
-                            }
-
                             snackbarHostState.showSnackbar(
                                 if (newState) "Recording started" else "Recording saved to phone"
                             )
@@ -538,6 +473,7 @@ private fun PortraitTapoStyleView(
                 }
             }
 
+            // Direct Navigation instead of Tabs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -546,16 +482,22 @@ private fun PortraitTapoStyleView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("Pan & Tilt", "Playback & Download").forEach { label ->
-                    val selected = activePanel == label
-                    TextButton(
-                        onClick = { activePanel = label },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = if (selected) blue else Color.Gray
-                        )
-                    ) {
-                        Text(label)
-                    }
+                // Toggles the Pan & Tilt menu open/closed
+                TextButton(
+                    onClick = { activePanel = if (activePanel == "Pan & Tilt") null else "Pan & Tilt" },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = if (activePanel == "Pan & Tilt") blue else Color.Gray
+                    )
+                ) {
+                    Text("Pan & Tilt")
+                }
+
+                // Goes directly to the gallery screen
+                TextButton(
+                    onClick = onOpenRecordings,
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.Gray)
+                ) {
+                    Text("Playback & Download")
                 }
             }
 
@@ -602,12 +544,7 @@ private fun PortraitTapoStyleView(
 
                     Spacer(Modifier.height(22.dp))
 
-                    if (panelName == "Playback & Download") {
-                        PlaybackAndDownloadSection(
-                            clips = recordingsList,
-                            onOpenFullList = onOpenRecordings
-                        )
-                    } else if (panelName == "Pan & Tilt") {
+                    if (panelName == "Pan & Tilt") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -637,12 +574,6 @@ private fun PortraitTapoStyleView(
                                 val now = System.currentTimeMillis()
                                 if (now - lastJoystickSendMs < 50L) return@DpadJoystick
                                 lastJoystickSendMs = now
-
-                                val dir = directionLabelFromPolar(magnitude, angleDeg)
-                                if (dir != "Center" && dir != lastDirectionLabel) {
-                                    lastDirectionLabel = dir
-                                    scope.launch { snackbarHostState.showSnackbar("Joystick: $dir") }
-                                }
 
                                 scope.launch {
                                     runCatching {
@@ -674,13 +605,6 @@ private fun PortraitTapoStyleView(
 
                         Spacer(Modifier.height(18.dp))
 
-                        Text("Speed", color = Color.Gray)
-                        Slider(
-                            value = speed,
-                            onValueChange = onSpeedChange,
-                            valueRange = 0.1f..1.0f
-                        )
-
                         Text(
                             "HTTP Control Ready",
                             color = Color(0xFF62D26F),
@@ -692,105 +616,4 @@ private fun PortraitTapoStyleView(
         }
     }
 }
-
-@Composable
-private fun PlaybackAndDownloadSection(
-    clips: List<RecordingClip> = emptyList(),
-    onOpenFullList: () -> Unit = {}
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Playback & Download",
-                color = Color.White,
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onOpenFullList) {
-                Text(">", color = Color.Gray)
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        if (clips.isEmpty()) {
-            Text(
-                text = "No recordings yet.",
-                color = Color.Gray,
-                style = MaterialTheme.typography.bodySmall
-            )
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(clips) { clip ->
-                    Column(modifier = Modifier.width(140.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .height(80.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.DarkGray),
-                            contentAlignment = Alignment.BottomStart
-                        ) {
-                            Text(
-                                text = clip.durationLabel,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .padding(6.dp)
-                                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = clip.timeLabel,
-                            color = Color.Gray,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun directionLabelFromPolar(magnitude: Float, angleDeg: Float): String {
-    if (magnitude < 0.1f) return "Center"
-
-    return when {
-        angleDeg >= 337.5f || angleDeg < 22.5f -> "Right"
-        angleDeg < 67.5f -> "Up-Right"
-        angleDeg < 112.5f -> "Up"
-        angleDeg < 157.5f -> "Up-Left"
-        angleDeg < 202.5f -> "Left"
-        angleDeg < 247.5f -> "Down-Left"
-        angleDeg < 292.5f -> "Down"
-        else -> "Down-Right"
-    }
-}
-
-private fun directionLabelFromNormalized(x: Float, y: Float): String {
-    val dx = when {
-        x > 0.65f -> "Right"
-        x < 0.35f -> "Left"
-        else -> ""
-    }
-    val dy = when {
-        y > 0.65f -> "Up"
-        y < 0.35f -> "Down"
-        else -> ""
-    }
-
-    return when {
-        dx.isNotEmpty() && dy.isNotEmpty() -> "$dy-$dx"
-        dx.isNotEmpty() -> dx
-        dy.isNotEmpty() -> dy
-        else -> "Center"
-    }
-}
-
-
 
