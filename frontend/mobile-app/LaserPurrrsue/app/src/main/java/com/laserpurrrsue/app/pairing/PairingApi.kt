@@ -9,12 +9,32 @@ import java.util.concurrent.TimeUnit
 
 class PairingApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
-        .writeTimeout(3, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
         .build(),
     private val gson: Gson = Gson()
 ) {
+    fun getPairInfo(baseUrl: String): PairInfoResponse {
+        val normalizedBaseUrl = baseUrl.trim().trimEnd('/')
+
+        val request = Request.Builder()
+            .url("$normalizedBaseUrl/pair-info")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+
+            if (!response.isSuccessful) {
+                error("Pair info failed: HTTP ${response.code} ${response.message} $body")
+            }
+
+            return gson.fromJson(body, PairInfoResponse::class.java)
+                ?: error("Failed to parse pair info response")
+        }
+    }
+
     fun pairWithPi(
         baseUrl: String,
         pairToken: String,

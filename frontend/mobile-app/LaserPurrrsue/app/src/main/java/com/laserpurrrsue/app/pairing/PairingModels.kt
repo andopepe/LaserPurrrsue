@@ -1,5 +1,16 @@
 package com.laserpurrrsue.app.pairing
 
+data class PairInfoResponse(
+    val pi_id: String,
+    val local_hostname: String?,
+    val tailscale_hostname: String?,
+    val local_ip: String?,
+    val tailscale_ip: String?,
+    val pair_port: Int,
+    val pair_token: String,
+    val expires_at: String?
+)
+
 data class PairRequest(
     val pair_token: String,
     val android_device_id: String,

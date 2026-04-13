@@ -12,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,10 +37,9 @@ fun PairDeviceScreen(
     val store = remember { PiStore(context) }
     val api = remember { PairingApi() }
 
-    var piAddress by rememberSaveable { mutableStateOf("http://192.168.68.84:8081") }
-    var pairToken by rememberSaveable { mutableStateOf("") }
+    var piAddress by rememberSaveable { mutableStateOf("100.91.162.42:8081") }
     var isPairing by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Enter the Pi address and pairing token.") }
+    var statusText by remember { mutableStateOf("Enter the Pi address. The app will fetch pairing info automatically.") }
 
     LaunchedEffect(Unit) {
         val saved = store.load()
@@ -49,97 +48,93 @@ fun PairDeviceScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Pair Device",
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "Use the Pi address and one-time pairing token from the Raspberry Pi.",
-            style = MaterialTheme.typography.bodyMedium
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        OutlinedTextField(
-            value = piAddress,
-            onValueChange = { piAddress = it },
-            label = { Text("Pi address") },
-            placeholder = { Text("http://192.168.68.84:8081") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = pairToken,
-            onValueChange = { pairToken = it },
-            label = { Text("Pairing token") },
-            placeholder = { Text("Paste token from the Pi") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = {
-                if (isPairing) return@Button
-                isPairing = true
-            },
-            enabled = !isPairing && piAddress.isNotBlank() && pairToken.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
+    Scaffold { pad ->
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(pad)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.Center
         ) {
-            if (isPairing) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.height(18.dp)
-                )
-            } else {
-                Text("Pair")
+            Text(
+                text = "Pair Device",
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Enter the Pi address. The app will fetch the pairing token automatically.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            OutlinedTextField(
+                value = piAddress,
+                onValueChange = { piAddress = it },
+                label = { Text("Pi address") },
+                placeholder = { Text("100.91.162.42:8081") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = {
+                    if (!isPairing) isPairing = true
+                },
+                enabled = !isPairing && piAddress.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isPairing) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.height(18.dp)
+                    )
+                } else {
+                    Text("Pair")
+                }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            TextButton(
+                onClick = {
+                    piAddress = ""
+                    statusText = "Fields reset."
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Clear")
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        TextButton(
-            onClick = {
-                piAddress = "http://192.168.68.84:8081"
-                pairToken = ""
-                statusText = "Fields reset."
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Clear")
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = statusText,
-            style = MaterialTheme.typography.bodyMedium
-        )
     }
 
     if (isPairing) {
-        LaunchedEffect(piAddress, pairToken, isPairing) {
+        LaunchedEffect(piAddress, isPairing) {
             val androidDeviceId = DeviceId.get(context)
             val androidName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
             val result = runCatching {
                 withContext(Dispatchers.IO) {
+                    val baseUrl = normalizeBaseUrl(piAddress)
+
+                    statusText = "Fetching pairing info..."
+                    val pairInfo = api.getPairInfo(baseUrl)
+
+                    statusText = "Pairing with ${pairInfo.pi_id}..."
                     api.pairWithPi(
-                        baseUrl = normalizeBaseUrl(piAddress),
-                        pairToken = pairToken.trim(),
+                        baseUrl = baseUrl,
+                        pairToken = pairInfo.pair_token,
                         androidDeviceId = androidDeviceId,
                         androidName = androidName.ifBlank { "Android" }
                     )
