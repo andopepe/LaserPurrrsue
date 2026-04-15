@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
-from typing import Any
+from typing import Any, Optional
 
 
 def load_json(path: str, default: Any) -> Any:
@@ -33,7 +33,7 @@ def ensure_pairings_db(path: str) -> dict:
     return db
 
 
-def find_device(db: dict, android_device_id: str) -> dict | None:
+def find_device(db: dict, android_device_id: str) -> Optional[dict]:
     for device in db.get("devices", []):
         if device.get("android_device_id") == android_device_id:
             return device
