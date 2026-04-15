@@ -21,7 +21,10 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "true"
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     composeOptions {
         // harmless with Kotlin 2.x; some IDEs expect it

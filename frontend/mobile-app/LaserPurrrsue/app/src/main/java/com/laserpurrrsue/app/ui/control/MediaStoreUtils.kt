@@ -25,7 +25,7 @@ fun getDeviceMedia(context: Context): List<MediaItem> {
     val mediaList = mutableListOf<MediaItem>()
     val dateFormat = SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault())
 
-    // 1. Fetch Videos
+    // Fetch Videos
     val videoCollection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
     } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -62,7 +62,7 @@ fun getDeviceMedia(context: Context): List<MediaItem> {
         }
     }
 
-    // 2. Fetch Images
+    // Fetch Images
     val imageCollection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
     } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI

@@ -16,14 +16,14 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-// 1. Data Class for Playback UI
+// Data Class for Playback UI
 data class RecordingClip(
     val id: String,
     val durationLabel: String,
     val timeLabel: String
 )
 
-// 2. Snapshot Utility
+// Snapshot Utility
 fun saveSnapshotToGallery(context: Context, bytes: ByteArray) {
     if (bytes.isEmpty()) return // Safety check
 
@@ -46,7 +46,7 @@ fun saveSnapshotToGallery(context: Context, bytes: ByteArray) {
         stream.flush()
     }
 }
-// 3. Playback Fetcher Utility
+// Playback Fetcher Utility
 fun getLocalRecordings(context: Context): List<RecordingClip> {
     val clips = mutableListOf<RecordingClip>()
 
@@ -100,7 +100,7 @@ fun getLocalRecordings(context: Context): List<RecordingClip> {
     return clips
 }
 
-// 4. RTSP Recorder Class
+// RTSP Recorder Class
 class RtspRecorder(private val context: Context) {
     private var currentSession: FFmpegSession? = null
     private var currentOutputFile: File? = null
