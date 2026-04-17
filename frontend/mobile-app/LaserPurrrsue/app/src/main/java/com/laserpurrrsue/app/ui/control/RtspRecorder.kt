@@ -16,13 +16,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-// Data Class for Playback UI
-data class RecordingClip(
-    val id: String,
-    val durationLabel: String,
-    val timeLabel: String
-)
-
 // Snapshot Utility
 fun saveSnapshotToGallery(context: Context, bytes: ByteArray) {
     if (bytes.isEmpty()) return // Safety check
@@ -45,59 +38,6 @@ fun saveSnapshotToGallery(context: Context, bytes: ByteArray) {
         stream.write(bytes)
         stream.flush()
     }
-}
-// Playback Fetcher Utility
-fun getLocalRecordings(context: Context): List<RecordingClip> {
-    val clips = mutableListOf<RecordingClip>()
-
-    val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-    } else {
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-    }
-
-    val projection = arrayOf(
-        MediaStore.Video.Media._ID,
-        MediaStore.Video.Media.DURATION,
-        MediaStore.Video.Media.DATE_ADDED
-    )
-
-    val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
-    } else {
-        "${MediaStore.Video.Media.DATA} LIKE ?"
-    }
-
-    // Catch files whether they are in Movies/ or DCIM/
-    val selectionArgs = arrayOf("%LaserPurrrsue%")
-    val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
-
-    context.contentResolver.query(
-        collection, projection, selection, selectionArgs, sortOrder
-    )?.use { cursor ->
-        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-        val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-        val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
-
-        val dateFormat = SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault())
-
-        while (cursor.moveToNext()) {
-            val id = cursor.getLong(idCol).toString()
-
-            // Safety check: Sometimes MediaStore duration is null if the file just saved
-            val durationMs = cursor.getLong(durationCol)
-            val dateMs = cursor.getLong(dateCol) * 1000L
-
-            val minutes = TimeUnit.MILLISECONDS.toMinutes(durationMs)
-            val seconds = TimeUnit.MILLISECONDS.toSeconds(durationMs) - TimeUnit.MINUTES.toSeconds(minutes)
-            val durationLabel = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
-            val timeLabel = dateFormat.format(Date(dateMs))
-
-            clips.add(RecordingClip(id, durationLabel, timeLabel))
-        }
-    }
-
-    return clips
 }
 
 // RTSP Recorder Class
