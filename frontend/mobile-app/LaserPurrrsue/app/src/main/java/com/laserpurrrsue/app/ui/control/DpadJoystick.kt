@@ -103,7 +103,7 @@ fun DpadJoystick(
                         val rawMagnitude =
                             (hypot(clamped.x, clamped.y) / radiusLimit).coerceIn(0f, 1f)
 
-                        val angleRad = atan2(-clamped.y, clamped.x)
+                        val angleRad = atan2(clamped.y, clamped.x)
                         var angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat()
                         if (angleDeg < 0f) angleDeg += 360f
 
