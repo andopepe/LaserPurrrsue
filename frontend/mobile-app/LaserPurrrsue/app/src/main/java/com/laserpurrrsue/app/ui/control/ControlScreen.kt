@@ -144,7 +144,6 @@ private fun LandscapeControlView(
 
     Scaffold(
         containerColor = Color.Black,
-        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { pad ->
         Box(
             modifier = Modifier
@@ -155,6 +154,13 @@ private fun LandscapeControlView(
             LiveRtspPlayer(
                 rtspUrl = endpoints.rtspUrl,
                 modifier = Modifier.fillMaxSize()
+            )
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 16.dp)
             )
 
             DragControlOverlay(
@@ -175,6 +181,7 @@ private fun LandscapeControlView(
                         }
                     }
                 },
+
                 onPathComplete = { _ ->
                     // no-op for normal drag mode for now
                 }
@@ -344,7 +351,6 @@ private fun PortraitTapoStyleView(
 
     Scaffold(
         containerColor = bg,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -372,6 +378,13 @@ private fun PortraitTapoStyleView(
                 LiveRtspPlayer(
                     rtspUrl = endpoints.rtspUrl,
                     modifier = Modifier.fillMaxSize()
+                )
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 16.dp)
                 )
 
                 DragControlOverlay(
