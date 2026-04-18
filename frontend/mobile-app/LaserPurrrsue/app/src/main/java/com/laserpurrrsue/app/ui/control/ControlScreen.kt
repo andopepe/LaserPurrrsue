@@ -1,6 +1,7 @@
 package com.laserpurrrsue.app.ui.control
 
 import android.content.res.Configuration
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,8 @@ import com.laserpurrrsue.app.pairing.PairedPi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +89,26 @@ fun ControlScreen(
         return
     }
 
+    // Start polling the Pi for the true laser status
+    LaunchedEffect(pairedPi, currentEndpoints) {
+        while (isActive) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    http.getLaserStatus(currentEndpoints.controlBaseUrl, pairedPi)
+                }
+            }.onSuccess { response ->
+                if (laserOn != response.laser_on) {
+                    laserOn = response.laser_on
+                }
+            }.onFailure { error ->
+                // ADD THIS LINE TO SEE THE ERROR IN LOGCAT:
+                android.util.Log.e("LaserSync", "Polling failed: ${error.message}")
+            }
+
+            delay(2000L)
+        }
+    }
+
     if (isLandscape) {
         LandscapeControlView(
             pairedPi = pairedPi,
@@ -141,6 +164,18 @@ private fun LandscapeControlView(
     var lastDirectionLabel by remember { mutableStateOf("Center") }
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
     var lastDragSendMs by remember { mutableLongStateOf(0L) }
+
+    var isSnapshotFlashing by remember { mutableStateOf(false) }
+    val snapshotTint by animateColorAsState(
+        targetValue = if (isSnapshotFlashing) Color.Red else Color.White,
+        label = "SnapshotFlash"
+    )
+
+    // Animated color transition for the Laser button
+    val laserTint by animateColorAsState(
+        targetValue = if (laserOn) Color.Red else Color.DarkGray,
+        label = "LaserTint"
+    )
 
     Scaffold(
         containerColor = Color.Black,
@@ -198,19 +233,23 @@ private fun LandscapeControlView(
             ) {
                 IconButton(onClick = {
                     scope.launch {
-                        snackbarHostState.showSnackbar("Capturing frame...")
+                        isSnapshotFlashing = true
+                        delay(150L)
+                        isSnapshotFlashing = false
+
+                        // snackbarHostState.showSnackbar("Capturing frame...")
                         val success = takeRtspSnapshot(context, endpoints.rtspUrl)
                         if (success) {
-                            snackbarHostState.showSnackbar("Snapshot saved to gallery")
+                            // snackbarHostState.showSnackbar("Snapshot saved to gallery")
                         } else {
-                            snackbarHostState.showSnackbar("Failed to grab video frame")
+                            // snackbarHostState.showSnackbar("Failed to grab video frame")
                         }
                     }
                 }) {
                     Icon(
                         Icons.Filled.CameraAlt,
                         contentDescription = "Snapshot",
-                        tint = Color.White
+                        tint = snapshotTint
                     )
                 }
 
@@ -225,16 +264,16 @@ private fun LandscapeControlView(
                                 }
                             }.onSuccess { response ->
                                 onLaserChange(response.laser_on)
-                                snackbarHostState.showSnackbar(
-                                    if (response.laser_on) "Laser ON" else "Laser OFF"
-                                )
+                                // snackbarHostState.showSnackbar(
+                                //     if (response.laser_on) "Laser ON" else "Laser OFF"
+                                // )
                             }.onFailure {
-                                snackbarHostState.showSnackbar("Laser request failed")
+                                // snackbarHostState.showSnackbar("Laser request failed")
                             }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (laserOn) Color.Red else Color.DarkGray
+                        containerColor = laserTint // Applies the animated tint
                     ),
                     modifier = Modifier.width(56.dp)
                 ) {
@@ -256,12 +295,12 @@ private fun LandscapeControlView(
                         }.onSuccess {
                             val newState = !isRecording
                             onRecordingChange(newState)
-                            snackbarHostState.showSnackbar(
-                                if (newState) "Recording started"
-                                else "Recording saved to phone"
-                            )
+                            // snackbarHostState.showSnackbar(
+                            //     if (newState) "Recording started"
+                            //     else "Recording saved to phone"
+                            // )
                         }.onFailure {
-                            snackbarHostState.showSnackbar("Recording request failed")
+                            // snackbarHostState.showSnackbar("Recording request failed")
                         }
                     }
                 }) {
@@ -337,7 +376,6 @@ private fun PortraitTapoStyleView(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-//    var lastDirectionLabel by remember { mutableStateOf("Center") }
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
     var lastDragSendMs by remember { mutableLongStateOf(0L) }
 
@@ -348,6 +386,18 @@ private fun PortraitTapoStyleView(
     val blue = Color(0xFF3FA6FF)
 
     var activePanel by remember { mutableStateOf<String?>(null) }
+
+    var isSnapshotFlashing by remember { mutableStateOf(false) }
+    val snapshotTint by animateColorAsState(
+        targetValue = if (isSnapshotFlashing) Color.Red else text,
+        label = "SnapshotFlashPortrait"
+    )
+
+    // Animated color transition for the Laser button
+    val laserTint by animateColorAsState(
+        targetValue = if (laserOn) Color.Red else text,
+        label = "LaserTintPortrait"
+    )
 
     Scaffold(
         containerColor = bg,
@@ -422,18 +472,22 @@ private fun PortraitTapoStyleView(
             ) {
                 IconButton(onClick = {
                     scope.launch {
-                        snackbarHostState.showSnackbar("Capturing frame...")
+                        isSnapshotFlashing = true
+                        delay(150L)
+                        isSnapshotFlashing = false
+
+                        // snackbarHostState.showSnackbar("Capturing frame...")
 
                         val success = takeRtspSnapshot(context, endpoints.rtspUrl)
 
                         if (success) {
-                            snackbarHostState.showSnackbar("Snapshot saved to gallery")
+                            // snackbarHostState.showSnackbar("Snapshot saved to gallery")
                         } else {
-                            snackbarHostState.showSnackbar("Failed to grab video frame")
+                            // snackbarHostState.showSnackbar("Failed to grab video frame")
                         }
                     }
                 }) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = text)
+                    Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = snapshotTint)
                 }
 
                 IconButton(onClick = {
@@ -444,17 +498,17 @@ private fun PortraitTapoStyleView(
                             }
                         }.onSuccess { response ->
                             onLaserChange(response.laser_on)
-                            snackbarHostState.showSnackbar(
-                                if (response.laser_on) "Laser ON" else "Laser OFF"
-                            )
+                            // snackbarHostState.showSnackbar(
+                            //     if (response.laser_on) "Laser ON" else "Laser OFF"
+                            // )
                         }.onFailure {
-                            snackbarHostState.showSnackbar("Laser request failed")
+                            // snackbarHostState.showSnackbar("Laser request failed")
                         }
                     }
                 }) {
                     Text(
                         "L",
-                        color = if (laserOn) Color.Red else text,
+                        color = laserTint, // Applies the animated tint
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -473,11 +527,11 @@ private fun PortraitTapoStyleView(
                             val newState = !isRecording
                             onRecordingChange(newState)
 
-                            snackbarHostState.showSnackbar(
-                                if (newState) "Recording started" else "Recording saved to phone"
-                            )
+                            // snackbarHostState.showSnackbar(
+                            //     if (newState) "Recording started" else "Recording saved to phone"
+                            // )
                         }.onFailure {
-                            snackbarHostState.showSnackbar("Recording request failed")
+                            // snackbarHostState.showSnackbar("Recording request failed")
                         }
                     }
                 }) {
@@ -629,4 +683,3 @@ private fun PortraitTapoStyleView(
         }
     }
 }
-

@@ -16,10 +16,10 @@ data class PathPoint(
     val y: Float
 )
 
-data class PathRequest(
-    val points: List<PathPoint>,
-    val speed: Float
-)
+//data class PathRequest(
+//    val points: List<PathPoint>,
+//    val speed: Float
+//)
 
 data class LaserRequest(
     val on: Boolean
@@ -36,8 +36,8 @@ data class LaserResponse(
     val error: String? = null
 )
 
-data class RecordResponse(
-    val ok: Boolean,
-    val recording: Boolean,
-    val error: String? = null
-)
+//data class RecordResponse(
+//    val ok: Boolean,
+//    val recording: Boolean,
+//    val error: String? = null
+//)
