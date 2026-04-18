@@ -98,31 +98,31 @@ fun DragControlOverlay(
         }
 
         // Debug overlay
-        if (enabled && touchPoint != null) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp)
-                    .background(Color.Black.copy(alpha = 0.5f))
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text = "X: ${"%.3f".format(displayCoords.x)}",
-                    color = Color.Green,
-                    fontSize = 18.sp
-                )
-                Text(
-                    text = "Y: ${"%.3f".format(displayCoords.y)}",
-                    color = Color.Green,
-                    fontSize = 18.sp
-                )
-                Text(
-                    text = "Points: ${pathPoints.size}",
-                    color = Color.Cyan,
-                    fontSize = 16.sp
-                )
-            }
-        }
+        // if (enabled && touchPoint != null) {
+        //     Column(
+        //         modifier = Modifier
+        //             .align(Alignment.TopStart)
+        //             .padding(16.dp)
+        //             .background(Color.Black.copy(alpha = 0.5f))
+        //             .padding(8.dp)
+        //     ) {
+        //         Text(
+        //             text = "X: ${"%.3f".format(displayCoords.x)}",
+        //             color = Color.Green,
+        //             fontSize = 18.sp
+        //         )
+        //         Text(
+        //             text = "Y: ${"%.3f".format(displayCoords.y)}",
+        //             color = Color.Green,
+        //             fontSize = 18.sp
+        //         )
+        //         Text(
+        //             text = "Points: ${pathPoints.size}",
+        //             color = Color.Cyan,
+        //             fontSize = 16.sp
+        //         )
+        //     }
+        // }
     }
 }
 

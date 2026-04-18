@@ -1,5 +1,7 @@
 package com.laserpurrrsue.app.ui.control
 
+import android.content.res.Configuration
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
@@ -48,7 +50,7 @@ import kotlin.math.sqrt
 fun DpadJoystick(
     size: Dp = 200.dp,
     deadzone: Float = 0.12f,
-    showDebugOverlay: Boolean = true,
+    showDebugOverlay: Boolean = false,
     onMove: (magnitude: Float, angleDeg: Float) -> Unit
 ) {
     val density = LocalDensity.current
@@ -206,23 +208,23 @@ fun DpadJoystick(
             )
         }
 
-        if (showDebugOverlay) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-40).dp)
-                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "M: ${"%.2f".format(currentMagnitude)}  θ: ${currentAngleDeg.toInt()}°",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        // if (showDebugOverlay) {
+        //     Column(
+        //         modifier = Modifier
+        //             .align(Alignment.TopCenter)
+        //             .offset(y = (-40).dp)
+        //             .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+        //             .padding(horizontal = 12.dp, vertical = 4.dp),
+        //         horizontalAlignment = Alignment.CenterHorizontally
+        //     ) {
+        //         Text(
+        //             text = "M: ${"%.2f".format(currentMagnitude)}  θ: ${currentAngleDeg.toInt()}°",
+        //             color = Color.White,
+        //             fontSize = 14.sp,
+        //             fontWeight = FontWeight.Bold
+        //         )
+        //     }
+        // }
     }
 }
 
