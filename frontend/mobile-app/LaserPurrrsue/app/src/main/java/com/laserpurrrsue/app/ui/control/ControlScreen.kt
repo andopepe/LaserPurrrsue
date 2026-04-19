@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +27,8 @@ import com.laserpurrrsue.app.device.http.PathPoint
 import com.laserpurrrsue.app.device.http.PathRequest
 import com.laserpurrrsue.app.device.http.PiHttpClient
 import com.laserpurrrsue.app.pairing.PairedPi
+import com.laserpurrrsue.app.ui.drawing.PatternStorage
+import com.laserpurrrsue.app.ui.drawing.SavedPattern
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,8 +40,10 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ControlScreen(
     pairedPi: PairedPi?,
+    initialPatternId: String? = null, // MATCHES APPNAV EXACTLY
     onBack: () -> Unit,
-    onOpenRecordings: () -> Unit
+    onOpenRecordings: () -> Unit,
+    onOpenSavedPatterns: () -> Unit
 ) {
     var speed by remember { mutableFloatStateOf(0.6f) }
     var dragMode by remember { mutableStateOf(false) }
@@ -137,7 +141,8 @@ fun ControlScreen(
             dragMode = dragMode,
             onDragModeChange = { dragMode = it },
             aiMode = aiMode,
-            onAiModeChange = { aiMode = it }
+            onAiModeChange = { aiMode = it },
+            initialPatternId = initialPatternId
         )
     } else {
         PortraitTapoStyleView(
@@ -156,7 +161,9 @@ fun ControlScreen(
             onAiModeChange = { aiMode = it },
             onSpeedChange = { speed = it },
             onBack = onBack,
-            onOpenRecordings = onOpenRecordings
+            onOpenRecordings = onOpenRecordings,
+            onOpenSavedPatterns = onOpenSavedPatterns,
+            initialPatternId = initialPatternId
         )
     }
 }
@@ -175,14 +182,20 @@ private fun LandscapeControlView(
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit,
     aiMode: Boolean,
-    onAiModeChange: (Boolean) -> Unit
+    onAiModeChange: (Boolean) -> Unit,
+    initialPatternId: String?
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val patternStorage = remember { PatternStorage(context) }
 
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
     var replayJob by remember { mutableStateOf<Job?>(null) }
+
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var pendingPoints by remember { mutableStateOf<List<PathPoint>>(emptyList()) }
+    var patternName by remember { mutableStateOf("") }
 
     var isSnapshotFlashing by remember { mutableStateOf(false) }
     val snapshotTint by animateColorAsState(
@@ -200,7 +213,7 @@ private fun LandscapeControlView(
         replayJob = null
     }
 
-    fun startReplay(points: List<PathPoint>) {
+    fun playPathOnce(points: List<PathPoint>) {
         stopReplay()
         if (points.size < 2) return
 
@@ -247,9 +260,40 @@ private fun LandscapeControlView(
         }
     }
 
-    LaunchedEffect(dragMode) {
-        if (!dragMode) {
-            stopReplay()
+    fun startManualDragMode() {
+        stopReplay()
+
+        if (aiMode) {
+            setAiMode(false)
+        }
+
+        onDragModeChange(true)
+    }
+
+    fun startJoystickMode() {
+        stopReplay()
+
+        if (aiMode) {
+            setAiMode(false)
+        }
+
+        onDragModeChange(false)
+    }
+
+    LaunchedEffect(initialPatternId) {
+        if (!initialPatternId.isNullOrBlank()) {
+            val patternToPlay = patternStorage.getPatterns().find { it.id == initialPatternId }
+
+            if (patternToPlay != null && patternToPlay.points.size >= 2) {
+                stopReplay()
+                onDragModeChange(false)
+
+                if (aiMode) {
+                    setAiMode(false)
+                }
+
+                playPathOnce(patternToPlay.points)
+            }
         }
     }
 
@@ -284,7 +328,9 @@ private fun LandscapeControlView(
                     // No live movement while drawing.
                 },
                 onPathComplete = { points ->
-                    startReplay(points)
+                    playPathOnce(points)
+                    pendingPoints = points
+                    showSaveDialog = true
                 }
             )
 
@@ -366,13 +412,13 @@ private fun LandscapeControlView(
 
                 TextButton(onClick = {
                     val newMode = !dragMode
-                    if (!newMode) stopReplay()
 
-                    if (newMode && aiMode) {
-                        setAiMode(false)
+                    if (newMode) {
+                        startManualDragMode()
+                    } else {
+                        stopReplay()
+                        onDragModeChange(false)
                     }
-
-                    onDragModeChange(newMode)
                 }) {
                     Text(
                         if (dragMode) "Drag ON" else "Drag OFF",
@@ -396,10 +442,7 @@ private fun LandscapeControlView(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(
-                            start = 90.dp,
-                            bottom = 25.dp
-                        )
+                        .padding(start = 90.dp, bottom = 25.dp)
                 ) {
                     DpadJoystick(size = 115.dp) { magnitude, angleDeg ->
                         val now = System.currentTimeMillis()
@@ -423,6 +466,45 @@ private fun LandscapeControlView(
                     }
                 }
             }
+
+            if (showSaveDialog) {
+                AlertDialog(
+                    onDismissRequest = { showSaveDialog = false },
+                    title = { Text("Save Pattern?") },
+                    text = {
+                        OutlinedTextField(
+                            value = patternName,
+                            onValueChange = { patternName = it },
+                            label = { Text("Pattern Name (e.g. Figure 8)") },
+                            singleLine = true
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            if (patternName.isNotBlank() && pendingPoints.isNotEmpty()) {
+                                patternStorage.savePattern(
+                                    SavedPattern(name = patternName, points = pendingPoints)
+                                )
+                            }
+
+                            showSaveDialog = false
+                            patternName = ""
+                            pendingPoints = emptyList()
+                        }) {
+                            Text("Save")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showSaveDialog = false
+                            patternName = ""
+                            pendingPoints = emptyList()
+                        }) {
+                            Text("Don't Save")
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -445,14 +527,21 @@ private fun PortraitTapoStyleView(
     onAiModeChange: (Boolean) -> Unit,
     onSpeedChange: (Float) -> Unit,
     onBack: () -> Unit,
-    onOpenRecordings: () -> Unit
+    onOpenRecordings: () -> Unit,
+    onOpenSavedPatterns: () -> Unit,
+    initialPatternId: String?
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val patternStorage = remember { PatternStorage(context) }
 
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
     var replayJob by remember { mutableStateOf<Job?>(null) }
+
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var pendingPoints by remember { mutableStateOf<List<PathPoint>>(emptyList()) }
+    var patternName by remember { mutableStateOf("") }
 
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
@@ -479,7 +568,7 @@ private fun PortraitTapoStyleView(
         replayJob = null
     }
 
-    fun startReplay(points: List<PathPoint>) {
+    fun playPathOnce(points: List<PathPoint>) {
         stopReplay()
         if (points.size < 2) return
 
@@ -526,9 +615,40 @@ private fun PortraitTapoStyleView(
         }
     }
 
-    LaunchedEffect(dragMode) {
-        if (!dragMode) {
-            stopReplay()
+    fun startManualDragMode() {
+        stopReplay()
+
+        if (aiMode) {
+            setAiMode(false)
+        }
+
+        onDragModeChange(true)
+    }
+
+    fun startJoystickMode() {
+        stopReplay()
+
+        if (aiMode) {
+            setAiMode(false)
+        }
+
+        onDragModeChange(false)
+    }
+
+    LaunchedEffect(initialPatternId) {
+        if (!initialPatternId.isNullOrBlank()) {
+            val patternToPlay = patternStorage.getPatterns().find { it.id == initialPatternId }
+
+            if (patternToPlay != null && patternToPlay.points.size >= 2) {
+                stopReplay()
+                onDragModeChange(false)
+
+                if (aiMode) {
+                    setAiMode(false)
+                }
+
+                playPathOnce(patternToPlay.points)
+            }
         }
     }
 
@@ -582,7 +702,9 @@ private fun PortraitTapoStyleView(
                         // No live movement while drawing.
                     },
                     onPathComplete = { points ->
-                        startReplay(points)
+                        playPathOnce(points)
+                        pendingPoints = points
+                        showSaveDialog = true
                     }
                 )
             }
@@ -720,8 +842,14 @@ private fun PortraitTapoStyleView(
 
                         Spacer(Modifier.weight(1f))
 
-                        IconButton(onClick = { }) {
-                            Icon(Icons.Filled.Tune, contentDescription = "Tune", tint = Color.Gray)
+                        IconButton(onClick = {
+                            onOpenSavedPatterns()
+                        }) {
+                            Icon(
+                                Icons.Filled.Gesture,
+                                contentDescription = "Saved Patterns",
+                                tint = Color.Gray
+                            )
                         }
                     }
 
@@ -734,13 +862,7 @@ private fun PortraitTapoStyleView(
                         ) {
                             AssistChip(
                                 onClick = {
-                                    stopReplay()
-
-                                    if (aiMode) {
-                                        setAiMode(false)
-                                    }
-
-                                    onDragModeChange(false)
+                                    startJoystickMode()
                                 },
                                 label = { Text("Joystick") },
                                 colors = AssistChipDefaults.assistChipColors(
@@ -751,11 +873,7 @@ private fun PortraitTapoStyleView(
 
                             AssistChip(
                                 onClick = {
-                                    if (aiMode) {
-                                        setAiMode(false)
-                                    }
-
-                                    onDragModeChange(true)
+                                    startManualDragMode()
                                 },
                                 label = { Text("Drag") },
                                 colors = AssistChipDefaults.assistChipColors(
@@ -831,9 +949,47 @@ private fun PortraitTapoStyleView(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    }
                 }
             }
+        }
+
+        if (showSaveDialog) {
+            AlertDialog(
+                onDismissRequest = { showSaveDialog = false },
+                title = { Text("Save Pattern?") },
+                text = {
+                    OutlinedTextField(
+                        value = patternName,
+                        onValueChange = { patternName = it },
+                        label = { Text("Pattern Name (e.g. Figure 8)") },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        if (patternName.isNotBlank() && pendingPoints.isNotEmpty()) {
+                            patternStorage.savePattern(
+                                SavedPattern(name = patternName, points = pendingPoints)
+                            )
+                        }
+
+                        showSaveDialog = false
+                        patternName = ""
+                        pendingPoints = emptyList()
+                    }) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showSaveDialog = false
+                        patternName = ""
+                        pendingPoints = emptyList()
+                    }) {
+                        Text("Don't Save")
+                    }
+                }
+            )
         }
     }
 }
