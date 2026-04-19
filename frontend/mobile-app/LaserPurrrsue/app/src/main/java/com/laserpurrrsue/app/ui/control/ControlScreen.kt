@@ -117,7 +117,6 @@ fun ControlScreen(
 
             runCatching {
                 withContext(Dispatchers.IO) {
-                    // Make sure your http client has this getAiModeStatus function defined!
                     http.getAiModeStatus(currentEndpoints.controlBaseUrl, pairedPi)
                 }
             }.onSuccess { response ->
@@ -207,6 +206,9 @@ private fun LandscapeControlView(
     var showSaveDialog by remember { mutableStateOf(false) }
     var pendingPoints by remember { mutableStateOf<List<PathPoint>>(emptyList()) }
     var patternName by remember { mutableStateOf("") }
+
+    // Toggle for deciding if a drawn pattern should prompt a save
+    var isRecordingPath by remember { mutableStateOf(false) }
 
     // Playback State Overlay Variables
     var isPlayingQueue by remember { mutableStateOf(false) }
@@ -351,9 +353,14 @@ private fun LandscapeControlView(
                 enabled = dragMode,
                 onPoint = { _, _ -> },
                 onPathComplete = { points ->
-                    startReplay(listOf(points), loop = true, shuffle = false)
-                    pendingPoints = points
-                    showSaveDialog = true
+                    // Set loop = false so manual drawing only plays once
+                    startReplay(listOf(points), loop = false, shuffle = false)
+
+                    // Only pop up the save dialog if the toggle is ON
+                    if (isRecordingPath) {
+                        pendingPoints = points
+                        showSaveDialog = true
+                    }
                 }
             )
 
@@ -482,6 +489,17 @@ private fun LandscapeControlView(
                     )
                 }
 
+                // Add Save toggle to landscape sidebar when drag is active
+                if (dragMode) {
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = { isRecordingPath = !isRecordingPath }) {
+                        Text(
+                            if (isRecordingPath) "Save ON" else "Save OFF",
+                            color = if (isRecordingPath) Color(0xFF62D26F) else Color.Gray
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(10.dp))
 
                 TextButton(onClick = {
@@ -542,6 +560,7 @@ private fun LandscapeControlView(
                                     SavedPattern(name = patternName, points = pendingPoints)
                                 )
                             }
+
                             showSaveDialog = false
                             patternName = ""
                             pendingPoints = emptyList()
@@ -605,6 +624,9 @@ private fun PortraitTapoStyleView(
     var showSaveDialog by remember { mutableStateOf(false) }
     var pendingPoints by remember { mutableStateOf<List<PathPoint>>(emptyList()) }
     var patternName by remember { mutableStateOf("") }
+
+    // Toggle for deciding if a drawn pattern should prompt a save
+    var isRecordingPath by remember { mutableStateOf(false) }
 
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
@@ -771,9 +793,14 @@ private fun PortraitTapoStyleView(
                     enabled = dragMode,
                     onPoint = { _, _ -> },
                     onPathComplete = { points ->
-                        startReplay(listOf(points), loop = true, shuffle = false)
-                        pendingPoints = points
-                        showSaveDialog = true
+                        // Set loop = false so manual drawing only plays once
+                        startReplay(listOf(points), loop = false, shuffle = false)
+
+                        // Only pop up the save dialog if the toggle is ON
+                        if (isRecordingPath) {
+                            pendingPoints = points
+                            showSaveDialog = true
+                        }
                     }
                 )
 
@@ -1007,15 +1034,36 @@ private fun PortraitTapoStyleView(
                                 }
                             }
                         } else if (dragMode) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(160.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF2A2A2A)),
-                                contentAlignment = Alignment.Center
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("Use video area above for drag control", color = Color.LightGray)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(105.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF2A2A2A)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Use video area above for drag control", color = Color.LightGray)
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.clickable { isRecordingPath = !isRecordingPath },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isRecordingPath,
+                                        onCheckedChange = { isRecordingPath = it },
+                                        colors = CheckboxDefaults.colors(checkedColor = blue)
+                                    )
+                                    Text(
+                                        "Prompt to save drawn patterns",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
                             }
                         } else {
                             Box(
@@ -1061,6 +1109,7 @@ private fun PortraitTapoStyleView(
                                 SavedPattern(name = patternName, points = pendingPoints)
                             )
                         }
+
                         showSaveDialog = false
                         patternName = ""
                         pendingPoints = emptyList()
