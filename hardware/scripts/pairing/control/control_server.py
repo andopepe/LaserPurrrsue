@@ -17,53 +17,123 @@ SNAPSHOT_PATH = os.path.join(ROOT_DIR, "control", "runtime", "snapshot.jpg")
 # -----------------------------
 # Hardware config
 # -----------------------------
+
+# Which Raspberry Pi I2C bus the PCA9685 servo controller is connected to.
+# On most Raspberry Pi setups, the main I2C bus is bus 1: /dev/i2c-1.
 I2C_BUS = 1
+
+# I2C address of the PCA9685 board.
+# 0x40 is the default address unless you changed the address jumpers.
 PCA9685_ADDR = 0x40
 
+# PCA9685 channel used for the pitch/tilt servo.
+# This should match the physical port the tilt servo is plugged into.
 SERVO_PITCH_CHANNEL = 0
+
+# PCA9685 channel used for the yaw/pan servo.
+# This should match the physical port the pan servo is plugged into.
 SERVO_YAW_CHANNEL = 1
 
+# GPIO chip device used for the laser output.
+# On Raspberry Pi 5, GPIO lines are commonly exposed through /dev/gpiochip4.
 LASER_GPIOCHIP = "/dev/gpiochip4"
+
+# GPIO line number used to switch the laser on/off.
+# This is BCM GPIO 26, not physical pin number 26.
 LASER_PIN = 26
 
 # PWM tick limits
+# These define the pulse-width range sent to the pitch servo.
+# Raising/lowering these changes the physical servo travel range.
 PITCH_SERVO_MIN_TICK = 300
 PITCH_SERVO_MAX_TICK = 750
 
+# These define the pulse-width range sent to the yaw servo.
+# Tune separately from pitch because each servo/mechanism may need different limits.
 YAW_SERVO_MIN_TICK = 300
 YAW_SERVO_MAX_TICK = 750
 
-# Safe logical travel ranges in degrees for absolute mode
+# Safe logical travel ranges in degrees for absolute mode.
+# Absolute mode maps 0% to PITCH_MIN_ANGLE and 100% to PITCH_MAX_ANGLE.
+# Keep this inside the mechanically safe tilt range to avoid collisions.
 PITCH_MIN_ANGLE = 40.0
 PITCH_MAX_ANGLE = 140.0
+
+# Absolute mode maps 0% to YAW_MIN_ANGLE and 100% to YAW_MAX_ANGLE.
+# Widen this if pan does not reach far enough; narrow it if it hits limits.
 YAW_MIN_ANGLE = 20.0
 YAW_MAX_ANGLE = 160.0
 
-# Initial logical center
+# Initial logical center.
+# The servos move here on startup/recenter.
+# This is computed from the safe absolute pitch range.
 INITIAL_PITCH_ANGLE = (PITCH_MIN_ANGLE + PITCH_MAX_ANGLE) / 2.0
-INITIAL_YAW_ANGLE = (YAW_MIN_ANGLE + YAW_MAX_ANGLE) / 2.0
 
-# App-visible normalized calibration for absolute mode
+# Initial logical center for yaw/pan.
+# This is computed from the safe absolute yaw range.
+INITIAL_YAW_ANGLE = (YAW_MIN_ANGLE + YAW_MAX_ANGLE) / 2.0
+# INITIAL_YAW_ANGLE = 150
+
+# App-visible normalized calibration for absolute mode.
+# These remap app X input before converting to servo angle.
+# 0.0 to 1.0 means use the full app X range.
 AIM_MIN_X = 0.0
 AIM_MAX_X = 1.0
+
+# These remap app Y input before converting to servo angle.
+# Narrow this range if absolute vertical aiming goes too far.
 AIM_MIN_Y = 0.0
 AIM_MAX_Y = 1.0
 
+# Flip absolute-mode X input if left/right are backwards.
+# This only affects absolute mode, not the relative drag/joystick movement.
 INVERT_AIM_X = False
+
+# Flip absolute-mode Y input if up/down are backwards.
+# This only affects absolute mode, not the relative drag/joystick movement.
 INVERT_AIM_Y = False
 
 # Motion tuning
+
+# Fastest movement speed value used to calculate servo delay.
+# Higher means shorter delay per step and faster movement.
 MAX_RPM = 1200
+
+# Slowest movement speed value used to calculate servo delay.
+# Lower speed commands will still use at least this value.
 MIN_RPM = 250
+
+# Step size in degrees for absolute moves.
+# Smaller = smoother but slower. Larger = faster but chunkier.
 ABSOLUTE_STEP_DEGREES = 1.0
+
+# Step size in degrees for relative moves.
+# Smaller = smoother but slower. Larger = faster but chunkier.
 RELATIVE_STEP_DEGREES = 1.0
-RELATIVE_GAIN_DEGREES = 10.0
+
+# How strong each relative command is.
+# Increase if joystick/drag/path movement is too weak.
+# Decrease if it jumps too far.
+RELATIVE_GAIN_DEGREES = 5.0
+
+# Ignore tiny relative inputs below this amount.
+# Helps prevent jitter from small joystick or path noise.
 RELATIVE_DEADZONE = 0.04
-PATH_POINT_DELAY = 0.03
-PATH_DELTA_SCALE = 2.0
+
+# Delay between replayed path points in seconds.
+# Lower = faster path playback. Higher = slower path playback.
+PATH_POINT_DELAY = 0.02
+
+# Multiplier applied to drag path horizontal point-to-point deltas.
+# Increase if left/right drag replay is too small. Decrease if too aggressive.
+PATH_DELTA_SCALE_X = 40.0
+
+# Multiplier applied to drag path vertical point-to-point deltas.
+# Increase if up/down drag replay is too small. Decrease if too aggressive.
+PATH_DELTA_SCALE_Y = 25.0
 
 # State
-LASER_STATE = {"on": False}
+LASER_STATE = {"on": True}
 RECORD_STATE = {"recording": False}
 SERVO_STATE = {
     "pitch_angle": INITIAL_PITCH_ANGLE,
@@ -413,8 +483,8 @@ def follow_path(points, speed: float):
         dx = x - prev_x
         dy = y - prev_y
 
-        rel_x = clamp(dx * PATH_DELTA_SCALE, -1.0, 1.0)
-        rel_y = clamp(dy * PATH_DELTA_SCALE, -1.0, 1.0)
+        rel_x = clamp(dx * PATH_DELTA_SCALE_X, -1.0, 1.0)
+        rel_y = clamp(dy * PATH_DELTA_SCALE_Y, -1.0, 1.0)
 
         sent_x = rel_x
         sent_y = -rel_y
