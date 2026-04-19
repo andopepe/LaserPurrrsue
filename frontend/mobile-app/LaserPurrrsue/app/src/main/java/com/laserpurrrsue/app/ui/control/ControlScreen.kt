@@ -337,10 +337,11 @@ private fun LandscapeControlView(
             if (!dragMode) {
                 Column(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 90.dp)
+                        .align(Alignment.BottomStart)
+                        .padding(start = 90.dp,
+                                 bottom = 25.dp)
                 ) {
-                    DpadJoystick(size = 260.dp) { magnitude, angleDeg ->
+                    DpadJoystick(size = 115.dp) { magnitude, angleDeg ->
                         val now = System.currentTimeMillis()
                         if (now - lastJoystickSendMs < 50L) return@DpadJoystick
                         lastJoystickSendMs = now
@@ -670,7 +671,7 @@ private fun PortraitTapoStyleView(
                         Spacer(Modifier.height(16.dp))
 
                         if (!dragMode) {
-                            DpadJoystick(size = 230.dp) { magnitude, angleDeg ->
+                            DpadJoystick(size = 195.dp) { magnitude, angleDeg ->
                                 val now = System.currentTimeMillis()
                                 if (now - lastJoystickSendMs < 50L) return@DpadJoystick
                                 lastJoystickSendMs = now

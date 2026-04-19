@@ -135,14 +135,14 @@ fun DpadJoystick(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fillMaxWidth()
-                        .size(height = 2.dp, width = Dp.Unspecified)
+                        .size(height = 1.dp, width = Dp.Unspecified)
                         .background(divider)
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fillMaxHeight()
-                        .size(width = 2.dp, height = Dp.Unspecified)
+                        .size(width = 1.dp, height = Dp.Unspecified)
                         .background(divider)
                 )
             }
