@@ -43,6 +43,7 @@ fun ControlScreen(
 ) {
     var speed by remember { mutableFloatStateOf(0.6f) }
     var dragMode by remember { mutableStateOf(false) }
+    var aiMode by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var laserOn by remember { mutableStateOf(false) }
 
@@ -106,6 +107,18 @@ fun ControlScreen(
                 Log.e("LaserSync", "Polling failed: ${error.message}")
             }
 
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    http.getAiModeStatus(currentEndpoints.controlBaseUrl, pairedPi)
+                }
+            }.onSuccess { response ->
+                if (aiMode != response.ai_enabled) {
+                    aiMode = response.ai_enabled
+                }
+            }.onFailure { error ->
+                Log.e("AiModeSync", "Polling failed: ${error.message}")
+            }
+
             delay(2000L)
         }
     }
@@ -122,7 +135,9 @@ fun ControlScreen(
             onLaserChange = { laserOn = it },
             speed = speed,
             dragMode = dragMode,
-            onDragModeChange = { dragMode = it }
+            onDragModeChange = { dragMode = it },
+            aiMode = aiMode,
+            onAiModeChange = { aiMode = it }
         )
     } else {
         PortraitTapoStyleView(
@@ -137,6 +152,8 @@ fun ControlScreen(
             speed = speed,
             dragMode = dragMode,
             onDragModeChange = { dragMode = it },
+            aiMode = aiMode,
+            onAiModeChange = { aiMode = it },
             onSpeedChange = { speed = it },
             onBack = onBack,
             onOpenRecordings = onOpenRecordings
@@ -156,7 +173,9 @@ private fun LandscapeControlView(
     onLaserChange: (Boolean) -> Unit,
     speed: Float,
     dragMode: Boolean,
-    onDragModeChange: (Boolean) -> Unit
+    onDragModeChange: (Boolean) -> Unit,
+    aiMode: Boolean,
+    onAiModeChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -202,6 +221,29 @@ private fun LandscapeControlView(
             }
 
             replayJob = null
+        }
+    }
+
+    fun setAiMode(enabled: Boolean) {
+        if (enabled) {
+            stopReplay()
+            onDragModeChange(false)
+        }
+
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    http.setAiMode(
+                        endpoints.controlBaseUrl,
+                        pairedPi,
+                        enabled
+                    )
+                }
+            }.onSuccess { response ->
+                onAiModeChange(response.ai_enabled)
+            }.onFailure { error ->
+                Log.e("AiMode", "AI mode request failed: ${error.message}")
+            }
         }
     }
 
@@ -325,6 +367,11 @@ private fun LandscapeControlView(
                 TextButton(onClick = {
                     val newMode = !dragMode
                     if (!newMode) stopReplay()
+
+                    if (newMode && aiMode) {
+                        setAiMode(false)
+                    }
+
                     onDragModeChange(newMode)
                 }) {
                     Text(
@@ -332,14 +379,27 @@ private fun LandscapeControlView(
                         color = if (dragMode) Color(0xFF3FA6FF) else Color.White
                     )
                 }
+
+                Spacer(Modifier.height(10.dp))
+
+                TextButton(onClick = {
+                    setAiMode(!aiMode)
+                }) {
+                    Text(
+                        if (aiMode) "AI ON" else "AI OFF",
+                        color = if (aiMode) Color(0xFF62D26F) else Color.White
+                    )
+                }
             }
 
-            if (!dragMode) {
+            if (!dragMode && !aiMode) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 90.dp,
-                                 bottom = 25.dp)
+                        .padding(
+                            start = 90.dp,
+                            bottom = 25.dp
+                        )
                 ) {
                     DpadJoystick(size = 115.dp) { magnitude, angleDeg ->
                         val now = System.currentTimeMillis()
@@ -381,6 +441,8 @@ private fun PortraitTapoStyleView(
     speed: Float,
     dragMode: Boolean,
     onDragModeChange: (Boolean) -> Unit,
+    aiMode: Boolean,
+    onAiModeChange: (Boolean) -> Unit,
     onSpeedChange: (Float) -> Unit,
     onBack: () -> Unit,
     onOpenRecordings: () -> Unit
@@ -397,6 +459,7 @@ private fun PortraitTapoStyleView(
     val panel2 = Color(0xFF151515)
     val text = Color(0xFFECECEC)
     val blue = Color(0xFF3FA6FF)
+    val green = Color(0xFF62D26F)
 
     var activePanel by remember { mutableStateOf<String?>(null) }
 
@@ -437,6 +500,29 @@ private fun PortraitTapoStyleView(
             }
 
             replayJob = null
+        }
+    }
+
+    fun setAiMode(enabled: Boolean) {
+        if (enabled) {
+            stopReplay()
+            onDragModeChange(false)
+        }
+
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    http.setAiMode(
+                        endpoints.controlBaseUrl,
+                        pairedPi,
+                        enabled
+                    )
+                }
+            }.onSuccess { response ->
+                onAiModeChange(response.ai_enabled)
+            }.onFailure { error ->
+                Log.e("AiMode", "AI mode request failed: ${error.message}")
+            }
         }
     }
 
@@ -649,20 +735,42 @@ private fun PortraitTapoStyleView(
                             AssistChip(
                                 onClick = {
                                     stopReplay()
+
+                                    if (aiMode) {
+                                        setAiMode(false)
+                                    }
+
                                     onDragModeChange(false)
                                 },
                                 label = { Text("Joystick") },
                                 colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = if (!dragMode) blue else Color.DarkGray,
+                                    containerColor = if (!dragMode && !aiMode) blue else Color.DarkGray,
                                     labelColor = Color.White
                                 )
                             )
 
                             AssistChip(
-                                onClick = { onDragModeChange(true) },
+                                onClick = {
+                                    if (aiMode) {
+                                        setAiMode(false)
+                                    }
+
+                                    onDragModeChange(true)
+                                },
                                 label = { Text("Drag") },
                                 colors = AssistChipDefaults.assistChipColors(
                                     containerColor = if (dragMode) blue else Color.DarkGray,
+                                    labelColor = Color.White
+                                )
+                            )
+
+                            AssistChip(
+                                onClick = {
+                                    setAiMode(!aiMode)
+                                },
+                                label = { Text("AI") },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = if (aiMode) green else Color.DarkGray,
                                     labelColor = Color.White
                                 )
                             )
@@ -670,7 +778,7 @@ private fun PortraitTapoStyleView(
 
                         Spacer(Modifier.height(16.dp))
 
-                        if (!dragMode) {
+                        if (!dragMode && !aiMode) {
                             DpadJoystick(size = 195.dp) { magnitude, angleDeg ->
                                 val now = System.currentTimeMillis()
                                 if (now - lastJoystickSendMs < 50L) return@DpadJoystick
@@ -691,7 +799,7 @@ private fun PortraitTapoStyleView(
                                     }
                                 }
                             }
-                        } else {
+                        } else if (dragMode) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -702,15 +810,27 @@ private fun PortraitTapoStyleView(
                             ) {
                                 Text("Use video area above for drag control", color = Color.LightGray)
                             }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF2A2A2A)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("AI Cat Mode active", color = green)
+                            }
                         }
 
                         Spacer(Modifier.height(18.dp))
 
                         Text(
-                            "HTTP Control Ready",
-                            color = Color(0xFF62D26F),
+                            if (aiMode) "AI Control Active" else "HTTP Control Ready",
+                            color = if (aiMode) green else Color(0xFF62D26F),
                             style = MaterialTheme.typography.bodySmall
                         )
+                    }
                     }
                 }
             }

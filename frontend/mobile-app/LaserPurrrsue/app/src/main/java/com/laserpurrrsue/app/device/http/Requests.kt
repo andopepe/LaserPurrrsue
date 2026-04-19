@@ -36,6 +36,14 @@ data class LaserResponse(
     val error: String? = null
 )
 
+data class AiModeResponse(
+    val ok: Boolean,
+    val ai_enabled: Boolean,
+    val running: Boolean? = null,
+    val vision_ready: Boolean? = null,
+    val error: String? = null
+)
+
 data class RecordResponse(
     val ok: Boolean,
     val recording: Boolean,
