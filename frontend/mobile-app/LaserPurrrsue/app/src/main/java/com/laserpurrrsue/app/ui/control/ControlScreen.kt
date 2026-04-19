@@ -218,22 +218,23 @@ private fun LandscapeControlView(
         if (points.size < 2) return
 
         replayJob = scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    http.path(
-                        endpoints.controlBaseUrl,
-                        pairedPi,
-                        PathRequest(
-                            points = points,
-                            speed = speed
+            while (isActive) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        http.path(
+                            endpoints.controlBaseUrl,
+                            pairedPi,
+                            PathRequest(
+                                points = points,
+                                speed = speed
+                            )
                         )
-                    )
+                    }
+                }.onFailure { error ->
+                    Log.e("DragPath", "Path playback failed: ${error.message}")
                 }
-            }.onFailure { error ->
-                Log.e("DragPath", "Path playback failed: ${error.message}")
+                delay(1000L)
             }
-
-            replayJob = null
         }
     }
 
@@ -324,9 +325,7 @@ private fun LandscapeControlView(
 
             DragControlOverlay(
                 enabled = dragMode,
-                onPoint = { _, _ ->
-                    // No live movement while drawing.
-                },
+                onPoint = { _, _ -> },
                 onPathComplete = { points ->
                     playPathOnce(points)
                     pendingPoints = points
@@ -573,22 +572,23 @@ private fun PortraitTapoStyleView(
         if (points.size < 2) return
 
         replayJob = scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    http.path(
-                        endpoints.controlBaseUrl,
-                        pairedPi,
-                        PathRequest(
-                            points = points,
-                            speed = speed
+            while (isActive) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        http.path(
+                            endpoints.controlBaseUrl,
+                            pairedPi,
+                            PathRequest(
+                                points = points,
+                                speed = speed
+                            )
                         )
-                    )
+                    }
+                }.onFailure { error ->
+                    Log.e("DragPath", "Path playback failed: ${error.message}")
                 }
-            }.onFailure { error ->
-                Log.e("DragPath", "Path playback failed: ${error.message}")
+                delay(1000L)
             }
-
-            replayJob = null
         }
     }
 
@@ -698,9 +698,7 @@ private fun PortraitTapoStyleView(
 
                 DragControlOverlay(
                     enabled = dragMode,
-                    onPoint = { _, _ ->
-                        // No live movement while drawing.
-                    },
+                    onPoint = { _, _ -> },
                     onPathComplete = { points ->
                         playPathOnce(points)
                         pendingPoints = points
@@ -722,7 +720,6 @@ private fun PortraitTapoStyleView(
                         isSnapshotFlashing = true
                         delay(150L)
                         isSnapshotFlashing = false
-
                         takeRtspSnapshot(context, endpoints.rtspUrl)
                     }
                 }) {

@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.laserpurrrsue.app.ui.control.MediaItem
 import com.laserpurrrsue.app.ui.control.getDeviceMedia
+import com.laserpurrrsue.app.ui.drawing.SavedPatternsScreen
 
 private object Routes {
     const val LOGIN = "login"
@@ -27,6 +28,7 @@ private object Routes {
     const val HOME = "home"
     const val CONTROL = "control"
     const val RECORDINGS = "recordings"
+    const val SAVED_PATTERNS = "saved_patterns"
 }
 
 @Composable
@@ -119,19 +121,32 @@ fun AppNav() {
             )
         }
 
-        composable(Routes.CONTROL) {
+        // --- UPDATED CONTROL ROUTE ---
+        composable(Routes.CONTROL) { backStackEntry ->
+            // Grab the String ID (Do NOT remove it immediately so it survives recomposition!)
+            val playPatternId = backStackEntry.savedStateHandle.get<String>("play_pattern_id")
+
             ControlScreen(
                 pairedPi = piStore.load(),
+                initialPatternId = playPatternId, // Passing the String ID here
                 onBack = {
+                    // Clear it when leaving
+                    backStackEntry.savedStateHandle.remove<String>("play_pattern_id")
                     navController.popBackStack()
                 },
                 onOpenRecordings = {
+                    // Clear it when leaving
+                    backStackEntry.savedStateHandle.remove<String>("play_pattern_id")
                     navController.navigate(Routes.RECORDINGS)
+                },
+                onOpenSavedPatterns = {
+                    // Clear it when leaving
+                    backStackEntry.savedStateHandle.remove<String>("play_pattern_id")
+                    navController.navigate(Routes.SAVED_PATTERNS)
                 }
             )
         }
 
-        // --- UPDATED RECORDINGS ROUTE ---
         composable(Routes.RECORDINGS) {
             val context = LocalContext.current
             var mediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
@@ -145,6 +160,24 @@ fun AppNav() {
             RecordingsScreen(
                 mediaItems = mediaList,
                 onBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        // --- SAVED PATTERNS ROUTE ---
+        composable(Routes.SAVED_PATTERNS) {
+            SavedPatternsScreen(
+                onBack = {
+                    navController.popBackStack()
+                },
+                onPatternSelected = { patternId -> // This now receives the String ID
+                    // Set the pattern ID onto the ControlScreen's saved state
+                    navController.previousBackStackEntry
+                        ?.savedStateHandle
+                        ?.set("play_pattern_id", patternId)
+
+                    // Pop back to ControlScreen
                     navController.popBackStack()
                 }
             )
