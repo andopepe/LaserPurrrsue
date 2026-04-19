@@ -34,6 +34,15 @@ class PiHttpClient(
         )
     }
 
+    fun path(baseUrl: String, pi: PairedPi, request: PathRequest): SimpleOkResponse {
+        return postJson(
+            url = "${baseUrl.trimEnd('/')}/control/path",
+            pi = pi,
+            payload = request,
+            responseClass = SimpleOkResponse::class.java
+        )
+    }
+
     fun laser(baseUrl: String, pi: PairedPi, on: Boolean): LaserResponse {
         return postJson(
             url = "${baseUrl.trimEnd('/')}/control/laser",
@@ -49,6 +58,40 @@ class PiHttpClient(
             pi = pi,
             responseClass = LaserResponse::class.java
         )
+    }
+
+    fun startRecording(baseUrl: String, pi: PairedPi): RecordResponse {
+        return postJson(
+            url = "${baseUrl.trimEnd('/')}/control/record/start",
+            pi = pi,
+            payload = emptyMap<String, String>(),
+            responseClass = RecordResponse::class.java
+        )
+    }
+
+    fun stopRecording(baseUrl: String, pi: PairedPi): RecordResponse {
+        return postJson(
+            url = "${baseUrl.trimEnd('/')}/control/record/stop",
+            pi = pi,
+            payload = emptyMap<String, String>(),
+            responseClass = RecordResponse::class.java
+        )
+    }
+
+    fun snapshot(baseUrl: String, pi: PairedPi): ByteArray {
+        val request = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/control/snapshot")
+            .post(ByteArray(0).toRequestBody(null))
+            .header("X-Device-Id", pi.androidDeviceId)
+            .header("X-Device-Token", pi.deviceToken)
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("Snapshot failed: HTTP ${response.code} ${response.message}")
+            }
+            return response.body?.bytes() ?: error("Empty snapshot response")
+        }
     }
 
     private fun <T> postJson(

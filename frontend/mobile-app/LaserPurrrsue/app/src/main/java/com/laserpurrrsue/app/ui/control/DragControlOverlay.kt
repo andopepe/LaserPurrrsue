@@ -50,7 +50,9 @@ fun DragControlOverlay(
 
                             displayCoords = point
                             pathPoints.add(point)
-                            onPoint(point.x, point.y)
+
+                            // Do NOT move live on touch start.
+                            // We only record points now.
                         },
                         onDrag = { change, _ ->
                             change.consume()
@@ -63,15 +65,19 @@ fun DragControlOverlay(
                             )
 
                             displayCoords = point
-                            onPoint(point.x, point.y)
 
                             val last = pathPoints.lastOrNull()
                             if (last == null || shouldAddPoint(last, point, minPointDelta)) {
                                 pathPoints.add(point)
                             }
+
+                            // Do NOT call onPoint() during drag.
+                            // Movement should happen only after release,
+                            // using the completed path.
                         },
                         onDragEnd = {
                             touchPoint = null
+
                             if (pathPoints.isNotEmpty()) {
                                 onPathComplete(pathPoints.toList())
                             }
@@ -98,31 +104,31 @@ fun DragControlOverlay(
         }
 
         // Debug overlay
-        if (enabled && touchPoint != null) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp)
-                    .background(Color.Black.copy(alpha = 0.5f))
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text = "X: ${"%.3f".format(displayCoords.x)}",
-                    color = Color.Green,
-                    fontSize = 18.sp
-                )
-                Text(
-                    text = "Y: ${"%.3f".format(displayCoords.y)}",
-                    color = Color.Green,
-                    fontSize = 18.sp
-                )
-                Text(
-                    text = "Points: ${pathPoints.size}",
-                    color = Color.Cyan,
-                    fontSize = 16.sp
-                )
-            }
-        }
+        // if (enabled && touchPoint != null) {
+        //     Column(
+        //         modifier = Modifier
+        //             .align(Alignment.TopStart)
+        //             .padding(16.dp)
+        //             .background(Color.Black.copy(alpha = 0.5f))
+        //             .padding(8.dp)
+        //     ) {
+        //         Text(
+        //             text = "X: ${"%.3f".format(displayCoords.x)}",
+        //             color = Color.Green,
+        //             fontSize = 18.sp
+        //         )
+        //         Text(
+        //             text = "Y: ${"%.3f".format(displayCoords.y)}",
+        //             color = Color.Green,
+        //             fontSize = 18.sp
+        //         )
+        //         Text(
+        //             text = "Points: ${pathPoints.size}",
+        //             color = Color.Cyan,
+        //             fontSize = 16.sp
+        //         )
+        //     }
+        // }
     }
 }
 

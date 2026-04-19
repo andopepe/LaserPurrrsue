@@ -2,34 +2,88 @@
 import json
 import math
 import os
-import socket
-import struct
 import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import gpiod
+from smbus2 import SMBus
+
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PAIRINGS_DB = os.path.join(ROOT_DIR, "pairing", "runtime", "paired_devices.json")
 SNAPSHOT_PATH = os.path.join(ROOT_DIR, "control", "runtime", "snapshot.jpg")
 
-# Existing binary motor server
-MOTOR_SERVER_HOST = "127.0.0.1"
-MOTOR_SERVER_PORT = 65432
+# -----------------------------
+# Hardware config
+# -----------------------------
+I2C_BUS = 1
+PCA9685_ADDR = 0x40
 
-# Binary protocol values from your C++ server
-MSG_MOTOR = 0x01
-MSG_LASER = 0x02
+SERVO_PITCH_CHANNEL = 0
+SERVO_YAW_CHANNEL = 1
 
-# App state
-LASER_STATE = {"on": False}
-RECORD_STATE = {"recording": False}
+LASER_GPIOCHIP = "/dev/gpiochip4"
+LASER_PIN = 26
 
-# Tuning values for relative control
+# PWM tick limits
+PITCH_SERVO_MIN_TICK = 300
+PITCH_SERVO_MAX_TICK = 750
+
+YAW_SERVO_MIN_TICK = 300
+YAW_SERVO_MAX_TICK = 750
+
+# Safe logical travel ranges in degrees for absolute mode
+PITCH_MIN_ANGLE = 40.0
+PITCH_MAX_ANGLE = 140.0
+YAW_MIN_ANGLE = 20.0
+YAW_MAX_ANGLE = 160.0
+
+# Initial logical center
+INITIAL_PITCH_ANGLE = (PITCH_MIN_ANGLE + PITCH_MAX_ANGLE) / 2.0
+INITIAL_YAW_ANGLE = (YAW_MIN_ANGLE + YAW_MAX_ANGLE) / 2.0
+
+# App-visible normalized calibration for absolute mode
+AIM_MIN_X = 0.0
+AIM_MAX_X = 1.0
+AIM_MIN_Y = 0.0
+AIM_MAX_Y = 1.0
+
+INVERT_AIM_X = False
+INVERT_AIM_Y = False
+
+# Motion tuning
 MAX_RPM = 1200
 MIN_RPM = 250
-MAX_STEPS_JOYSTICK = 40
-MAX_STEPS_AIM = 25
+ABSOLUTE_STEP_DEGREES = 1.0
+RELATIVE_STEP_DEGREES = 1.0
+RELATIVE_GAIN_DEGREES = 10.0
+RELATIVE_DEADZONE = 0.04
+PATH_POINT_DELAY = 0.03
+PATH_DELTA_SCALE = 2.0
+
+# State
+LASER_STATE = {"on": False}
+RECORD_STATE = {"recording": False}
+SERVO_STATE = {
+    "pitch_angle": INITIAL_PITCH_ANGLE,
+    "yaw_angle": INITIAL_YAW_ANGLE,
+}
+
+# Hardware handles
+i2c_bus = None
+laser_request = None
+
+
+# -----------------------------
+# Utility
+# -----------------------------
+def clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
+def clamp01(v: float) -> float:
+    return clamp(float(v), 0.0, 1.0)
 
 
 def load_json(path, default):
@@ -68,11 +122,11 @@ def capture_snapshot_bytes() -> bytes:
                 "--width",
                 "1280",
                 "--height",
-                "720"
+                "720",
             ],
             check=True,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
+            stderr=subprocess.DEVNULL,
         )
     except Exception:
         if not os.path.exists(SNAPSHOT_PATH):
@@ -82,42 +136,233 @@ def capture_snapshot_bytes() -> bytes:
         return f.read()
 
 
-def send_motor_command(motor_id: int, direction: int, rpm: int, steps: int) -> bool:
-    """
-    Matches the packed C++ protocol:
-      1 byte  MSG_MOTOR
-      1 byte  motor_id
-      1 byte  direction
-      4 bytes rpm
-      4 bytes steps
+# -----------------------------
+# PCA9685
+# -----------------------------
+def write_reg(reg: int, value: int):
+    i2c_bus.write_byte_data(PCA9685_ADDR, reg, value & 0xFF)
 
-    Raspberry Pi is little-endian, so use <BBII for MotorCommand after the type byte.
-    """
-    payload = bytes([MSG_MOTOR]) + struct.pack(
-        "<BBII",
-        int(motor_id),
-        int(direction),
-        int(rpm),
-        int(steps)
+
+def set_pwm(channel: int, on: int, off: int):
+    reg = 0x06 + 4 * channel
+    data = [
+        on & 0xFF,
+        (on >> 8) & 0x0F,
+        off & 0xFF,
+        (off >> 8) & 0x0F,
+    ]
+    i2c_bus.write_i2c_block_data(PCA9685_ADDR, reg, data)
+
+
+def init_pca9685():
+    global i2c_bus
+    i2c_bus = SMBus(I2C_BUS)
+
+    write_reg(0x00, 0x10)
+    write_reg(0xFE, 121)
+    write_reg(0x00, 0x20)
+    time.sleep(0.01)
+
+
+def angle_to_tick(angle: float, min_tick: int, max_tick: int) -> int:
+    angle = clamp(angle, 0.0, 180.0)
+    normalized = angle / 180.0
+    return round(min_tick + normalized * (max_tick - min_tick))
+
+
+def set_servo_angle(servo_name: str, angle: float):
+    angle = clamp(angle, 0.0, 180.0)
+
+    if servo_name == "pitch":
+        tick = angle_to_tick(angle, PITCH_SERVO_MIN_TICK, PITCH_SERVO_MAX_TICK)
+        set_pwm(SERVO_PITCH_CHANNEL, 0, tick)
+        SERVO_STATE["pitch_angle"] = angle
+    elif servo_name == "yaw":
+        tick = angle_to_tick(angle, YAW_SERVO_MIN_TICK, YAW_SERVO_MAX_TICK)
+        set_pwm(SERVO_YAW_CHANNEL, 0, tick)
+        SERVO_STATE["yaw_angle"] = angle
+    else:
+        raise ValueError(f"unknown servo_name: {servo_name}")
+
+
+def print_angles():
+    print(
+        f"[ANGLES] pitch={SERVO_STATE['pitch_angle']:.1f} "
+        f"yaw={SERVO_STATE['yaw_angle']:.1f}"
     )
 
-    with socket.create_connection((MOTOR_SERVER_HOST, MOTOR_SERVER_PORT), timeout=2.0) as s:
-        s.sendall(payload)
-        reply = s.recv(16)
 
-    return reply.startswith(b"DONE")
-
-
-def send_laser_command(on: bool) -> bool:
-    payload = bytes([MSG_LASER]) + struct.pack("<B", 1 if on else 0)
-
-    with socket.create_connection((MOTOR_SERVER_HOST, MOTOR_SERVER_PORT), timeout=2.0) as s:
-        s.sendall(payload)
-        reply = s.recv(16)
-
-    return reply.startswith(b"DONE")
+def rpm_to_delay_ms(rpm: int) -> int:
+    if rpm >= 1000:
+        return 5
+    if rpm >= 700:
+        return 8
+    if rpm >= 400:
+        return 12
+    return 18
 
 
+def percent_to_pitch_angle(p: float) -> float:
+    p = clamp01(p)
+    return PITCH_MIN_ANGLE + p * (PITCH_MAX_ANGLE - PITCH_MIN_ANGLE)
+
+
+def percent_to_yaw_angle(p: float) -> float:
+    p = clamp01(p)
+    return YAW_MIN_ANGLE + p * (YAW_MAX_ANGLE - YAW_MIN_ANGLE)
+
+
+def normalize_aim_input(x: float, y: float):
+    x = clamp01(x)
+    y = clamp01(y)
+
+    if INVERT_AIM_X:
+        x = 1.0 - x
+    if INVERT_AIM_Y:
+        y = 1.0 - y
+
+    x = AIM_MIN_X + x * (AIM_MAX_X - AIM_MIN_X)
+    y = AIM_MIN_Y + y * (AIM_MAX_Y - AIM_MIN_Y)
+
+    return clamp01(x), clamp01(y)
+
+
+def move_both_servos_together(yaw_target: float, pitch_target: float, rpm: int, step_degrees: float):
+    yaw_target = clamp(yaw_target, 0.0, 180.0)
+    pitch_target = clamp(pitch_target, 0.0, 180.0)
+
+    current_yaw = SERVO_STATE["yaw_angle"]
+    current_pitch = SERVO_STATE["pitch_angle"]
+    delay_s = rpm_to_delay_ms(rpm) / 1000.0
+
+    while (
+        abs(current_yaw - yaw_target) > step_degrees
+        or abs(current_pitch - pitch_target) > step_degrees
+    ):
+        if abs(current_yaw - yaw_target) > step_degrees:
+            if current_yaw < yaw_target:
+                current_yaw += step_degrees
+            else:
+                current_yaw -= step_degrees
+
+        if abs(current_pitch - pitch_target) > step_degrees:
+            if current_pitch < pitch_target:
+                current_pitch += step_degrees
+            else:
+                current_pitch -= step_degrees
+
+        set_servo_angle("yaw", current_yaw)
+        set_servo_angle("pitch", current_pitch)
+        print_angles()
+        time.sleep(delay_s)
+
+    set_servo_angle("yaw", yaw_target)
+    set_servo_angle("pitch", pitch_target)
+    print_angles()
+
+
+def move_absolute(x: float, y: float, speed: float):
+    x, y = normalize_aim_input(x, y)
+    speed = clamp01(speed)
+
+    mapped_x = y
+    mapped_y = 1.0 - x
+
+    yaw_target = percent_to_yaw_angle(mapped_x)
+    pitch_target = percent_to_pitch_angle(mapped_y)
+    rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * max(speed, 0.25))
+
+    print(
+        f"[ABSOLUTE] x={x:.3f} y={y:.3f} speed={speed:.3f} "
+        f"mapped_x={mapped_x:.3f} mapped_y={mapped_y:.3f} "
+        f"-> yaw={yaw_target:.1f} pitch={pitch_target:.1f}"
+    )
+
+    move_both_servos_together(
+        yaw_target=yaw_target,
+        pitch_target=pitch_target,
+        rpm=rpm,
+        step_degrees=ABSOLUTE_STEP_DEGREES,
+    )
+
+
+def move_relative(dx: float, dy: float, speed: float):
+    dx = clamp(float(dx), -1.0, 1.0)
+    dy = clamp(float(dy), -1.0, 1.0)
+    speed = clamp01(speed)
+
+    if abs(dx) < RELATIVE_DEADZONE:
+        dx = 0.0
+    if abs(dy) < RELATIVE_DEADZONE:
+        dy = 0.0
+
+    if dx == 0.0 and dy == 0.0:
+        return
+
+    gain = max(speed, 0.25)
+
+    mapped_x = dy
+    mapped_y = -dx
+
+    yaw_delta = mapped_x * RELATIVE_GAIN_DEGREES * gain
+    pitch_delta = mapped_y * RELATIVE_GAIN_DEGREES * gain
+
+    yaw_target = clamp(SERVO_STATE["yaw_angle"] + yaw_delta, 0.0, 180.0)
+    pitch_target = clamp(SERVO_STATE["pitch_angle"] + pitch_delta, 0.0, 180.0)
+
+    rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * gain)
+
+    print(
+        f"[RELATIVE] dx={dx:.3f} dy={dy:.3f} "
+        f"mapped_x={mapped_x:.3f} mapped_y={mapped_y:.3f} "
+        f"-> yaw_target={yaw_target:.1f} pitch_target={pitch_target:.1f}"
+    )
+
+    move_both_servos_together(
+        yaw_target=yaw_target,
+        pitch_target=pitch_target,
+        rpm=rpm,
+        step_degrees=RELATIVE_STEP_DEGREES,
+    )
+
+
+def center_servos():
+    set_servo_angle("pitch", INITIAL_PITCH_ANGLE)
+    set_servo_angle("yaw", INITIAL_YAW_ANGLE)
+    print("[INIT] servos centered")
+    print_angles()
+
+
+# -----------------------------
+# Laser
+# -----------------------------
+def init_laser():
+    global laser_request
+
+    chip = gpiod.Chip(LASER_GPIOCHIP)
+    settings = gpiod.LineSettings()
+    settings.direction = gpiod.line.Direction.OUTPUT
+    settings.output_value = gpiod.line.Value.INACTIVE
+
+    config = {LASER_PIN: settings}
+    laser_request = chip.request_lines(
+        consumer="laser_python_control",
+        config=config,
+    )
+
+
+def set_laser(on: bool):
+    laser_request.set_value(
+        LASER_PIN,
+        gpiod.line.Value.ACTIVE if on else gpiod.line.Value.INACTIVE,
+    )
+    LASER_STATE["on"] = bool(on)
+    print(f"[LASER] on={LASER_STATE['on']}")
+
+
+# -----------------------------
+# Controls
+# -----------------------------
 def joystick_to_xy(angle_deg: float, magnitude: float):
     angle_rad = math.radians(angle_deg)
     x = math.cos(angle_rad) * magnitude
@@ -125,105 +370,70 @@ def joystick_to_xy(angle_deg: float, magnitude: float):
     return x, y
 
 
-def signed_axis_to_motor(axis_value: float):
-    """
-    Converts signed axis [-1,1] into:
-      direction: 0 or 1
-      rpm
-      steps
-
-    Returns None if movement is too small.
-    """
-    axis_value = max(-1.0, min(1.0, axis_value))
-    mag = abs(axis_value)
-
-    if mag < 0.08:
-        return None
-
-    direction = 1 if axis_value >= 0 else 0
-    rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * mag)
-    steps = max(1, int(MAX_STEPS_JOYSTICK * mag))
-    return direction, rpm, steps
-
-
 def move_joystick(angle_deg: float, magnitude: float):
-    """
-    Joystick is now polar from Android.
-    Convert to x/y, then drive:
-      motor 0 = yaw / horizontal
-      motor 1 = pitch / vertical
-    """
     x, y = joystick_to_xy(angle_deg, magnitude)
 
-    x_cmd = signed_axis_to_motor(x)
-    y_cmd = signed_axis_to_motor(y)
-
     print(
-        f"[CONTROL] joystick angleDeg={angle_deg:.2f} magnitude={magnitude:.2f} "
+        f"[JOYSTICK] angleDeg={angle_deg:.2f} magnitude={magnitude:.2f} "
         f"-> x={x:.3f} y={y:.3f}"
     )
 
-    if x_cmd:
-        direction, rpm, steps = x_cmd
-        ok = send_motor_command(motor_id=0, direction=direction, rpm=rpm, steps=steps)
-        print(f"[CONTROL] motor0 ok={ok} dir={direction} rpm={rpm} steps={steps}")
-
-    if y_cmd:
-        direction, rpm, steps = y_cmd
-        ok = send_motor_command(motor_id=1, direction=direction, rpm=rpm, steps=steps)
-        print(f"[CONTROL] motor1 ok={ok} dir={direction} rpm={rpm} steps={steps}")
+    move_relative(x, y, speed=max(magnitude, 0.25))
 
 
 def aim_at(x: float, y: float, speed: float):
-    """
-    Approximate point-to-aim for now.
-    Since the motor server is relative-only, treat screen center as neutral,
-    then send a small corrective move toward that point.
+    x = clamp01(x)
+    y = clamp01(y)
+    speed = clamp01(speed)
 
-    x,y are normalized with bottom-left origin from Android.
-    """
-    x = max(0.0, min(1.0, x))
-    y = max(0.0, min(1.0, y))
-    speed = max(0.0, min(1.0, speed))
+    dx = (x - 0.5) * 2.0
+    dy = (y - 0.5) * 2.0
 
-    dx = (x - 0.5) * 2.0   # [-1,1]
-    dy = (y - 0.5) * 2.0   # [-1,1]
+    print(
+        f"[AIM] x={x:.3f} y={y:.3f} speed={speed:.3f} "
+        f"-> dx={dx:.3f} dy={dy:.3f}"
+    )
 
-    print(f"[CONTROL] aim x={x:.3f} y={y:.3f} speed={speed:.3f} -> dx={dx:.3f} dy={dy:.3f}")
-
-    def aim_axis(axis_value: float, motor_id: int):
-        mag = abs(axis_value)
-        if mag < 0.04:
-            return
-
-        direction = 1 if axis_value >= 0 else 0
-        rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * max(mag, speed))
-        steps = max(1, int(MAX_STEPS_AIM * mag * max(speed, 0.25)))
-        ok = send_motor_command(motor_id=motor_id, direction=direction, rpm=rpm, steps=steps)
-        print(f"[CONTROL] aim motor{motor_id} ok={ok} dir={direction} rpm={rpm} steps={steps}")
-
-    aim_axis(dx, motor_id=0)
-    aim_axis(dy, motor_id=1)
+    move_relative(dx, dy, speed)
 
 
 def follow_path(points, speed: float):
-    """
-    Recorded path playback.
-    For now, just replay point-to-aim across the path.
-    """
-    print(f"[CONTROL] path speed={speed:.3f} points={len(points)}")
-    for i, point in enumerate(points):
-        x = float(point.get("x", 0.5))
-        y = float(point.get("y", 0.5))
-        print(f"  [PATH {i}] x={x:.3f} y={y:.3f}")
-        aim_at(x=x, y=y, speed=speed)
-        time.sleep(0.03)
+    print(f"[PATH] speed={speed:.3f} points={len(points)}")
 
+    if not points or len(points) < 2:
+        return
 
-def set_laser(on: bool):
-    ok = send_laser_command(on)
-    LASER_STATE["on"] = bool(on) if ok else LASER_STATE["on"]
-    print(f"[CONTROL] laser on={on} ok={ok}")
+    prev_x = float(points[0].get("x", 0.5))
+    prev_y = float(points[0].get("y", 0.5))
+
+    for i in range(1, len(points)):
+        x = float(points[i].get("x", prev_x))
+        y = float(points[i].get("y", prev_y))
+
+        dx = x - prev_x
+        dy = y - prev_y
+
+        rel_x = clamp(dx * PATH_DELTA_SCALE, -1.0, 1.0)
+        rel_y = clamp(dy * PATH_DELTA_SCALE, -1.0, 1.0)
+
+        sent_x = rel_x
+        sent_y = -rel_y
+
+        print(
+            f"  [PATH {i}] x={x:.3f} y={y:.3f} "
+            f"dx={dx:.3f} dy={dy:.3f} "
+            f"rel_x={rel_x:.3f} rel_y={rel_y:.3f} "
+            f"sent_x={sent_x:.3f} sent_y={sent_y:.3f}"
+        )
+
+        # Drag-only correction:
+        # move_relative rotates axes internally, so flip X here
+        # to fix drag up/down without breaking joystick.
+        move_relative(sent_x, sent_y, speed)
+
+        prev_x = x
+        prev_y = y
+        time.sleep(PATH_POINT_DELAY)
 
 
 def start_recording():
@@ -236,6 +446,9 @@ def stop_recording():
     print("[CONTROL] record stop")
 
 
+# -----------------------------
+# HTTP
+# -----------------------------
 class ControlHandler(BaseHTTPRequestHandler):
     def _json(self, code: int, payload: dict):
         body = json.dumps(payload).encode("utf-8")
@@ -271,7 +484,24 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            return self._json(200, {"ok": True, "service": "control"})
+            return self._json(
+                200,
+                {
+                    "ok": True,
+                    "service": "control_python_only",
+                    "laser_on": LASER_STATE["on"],
+                    "recording": RECORD_STATE["recording"],
+                    "state": {
+                        "pitch_angle": SERVO_STATE["pitch_angle"],
+                        "yaw_angle": SERVO_STATE["yaw_angle"],
+                    },
+                },
+            )
+
+        if self.path == "/control/laser":
+            if not self._auth_ok():
+                return
+            return self._json(200, {"ok": True, "laser_on": LASER_STATE["on"]})
 
         return self._json(404, {"ok": False, "error": "not_found"})
 
@@ -286,7 +516,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return self._json(code, {"ok": False, "error": msg})
 
             angle_deg = float(data.get("angleDeg", 0.0)) % 360.0
-            magnitude = max(0.0, min(1.0, float(data.get("magnitude", 0.0))))
+            magnitude = clamp01(float(data.get("magnitude", 0.0)))
 
             move_joystick(angle_deg=angle_deg, magnitude=magnitude)
             return self._json(200, {"ok": True})
@@ -297,12 +527,34 @@ class ControlHandler(BaseHTTPRequestHandler):
                 msg, code = err
                 return self._json(code, {"ok": False, "error": msg})
 
-            x = max(0.0, min(1.0, float(data.get("x", 0.5))))
-            y = max(0.0, min(1.0, float(data.get("y", 0.5))))
-            speed = max(0.0, min(1.0, float(data.get("speed", 0.5))))
+            x = clamp01(float(data.get("x", 0.5)))
+            y = clamp01(float(data.get("y", 0.5)))
+            speed = clamp01(float(data.get("speed", 0.5)))
 
             aim_at(x=x, y=y, speed=speed)
             return self._json(200, {"ok": True})
+
+        if self.path == "/control/absolute":
+            data, err = self._read_json()
+            if err:
+                msg, code = err
+                return self._json(code, {"ok": False, "error": msg})
+
+            x = clamp01(float(data.get("x", 0.5)))
+            y = clamp01(float(data.get("y", 0.5)))
+            speed = clamp01(float(data.get("speed", 0.5)))
+
+            move_absolute(x=x, y=y, speed=speed)
+            return self._json(
+                200,
+                {
+                    "ok": True,
+                    "state": {
+                        "pitch_angle": SERVO_STATE["pitch_angle"],
+                        "yaw_angle": SERVO_STATE["yaw_angle"],
+                    },
+                },
+            )
 
         if self.path == "/control/path":
             data, err = self._read_json()
@@ -311,7 +563,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return self._json(code, {"ok": False, "error": msg})
 
             points = data.get("points", [])
-            speed = max(0.0, min(1.0, float(data.get("speed", 0.5))))
+            speed = clamp01(float(data.get("speed", 0.5)))
 
             if not isinstance(points, list) or len(points) == 0:
                 return self._json(400, {"ok": False, "error": "points_required"})
@@ -320,11 +572,11 @@ class ControlHandler(BaseHTTPRequestHandler):
             for point in points:
                 if not isinstance(point, dict):
                     continue
-                x = max(0.0, min(1.0, float(point.get("x", 0.5))))
-                y = max(0.0, min(1.0, float(point.get("y", 0.5))))
+                x = clamp01(float(point.get("x", 0.5)))
+                y = clamp01(float(point.get("y", 0.5)))
                 sanitized.append({"x": x, "y": y})
 
-            if not sanitized:
+            if len(sanitized) < 2:
                 return self._json(400, {"ok": False, "error": "valid_points_required"})
 
             follow_path(points=sanitized, speed=speed)
@@ -351,7 +603,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(image_bytes)))
             self.send_header(
                 "Content-Disposition",
-                f'inline; filename="snapshot_{int(time.time())}.jpg"'
+                f'inline; filename="snapshot_{int(time.time())}.jpg"',
             )
             self.end_headers()
             self.wfile.write(image_bytes)
@@ -365,6 +617,19 @@ class ControlHandler(BaseHTTPRequestHandler):
             stop_recording()
             return self._json(200, {"ok": True, "recording": False})
 
+        if self.path == "/control/recenter":
+            center_servos()
+            return self._json(
+                200,
+                {
+                    "ok": True,
+                    "state": {
+                        "pitch_angle": SERVO_STATE["pitch_angle"],
+                        "yaw_angle": SERVO_STATE["yaw_angle"],
+                    },
+                },
+            )
+
         return self._json(404, {"ok": False, "error": "not_found"})
 
     def log_message(self, format: str, *args):
@@ -375,10 +640,20 @@ class ControlHandler(BaseHTTPRequestHandler):
         ))
 
 
+def init_hardware():
+    init_pca9685()
+    init_laser()
+    center_servos()
+    set_laser(False)
+    print("[INIT] hardware ready")
+
+
 def main():
+    init_hardware()
+
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8082
     server = HTTPServer(("0.0.0.0", port), ControlHandler)
-    print(f"Control server listening on 0.0.0.0:{port}")
+    print(f"Python-only control server listening on 0.0.0.0:{port}")
     server.serve_forever()
 
 

@@ -1,6 +1,7 @@
 package com.laserpurrrsue.app.ui.control
 
 import android.content.res.Configuration
+import android.util.Log
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -21,15 +22,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.laserpurrrsue.app.device.DeviceEndpoints
 import com.laserpurrrsue.app.device.PiEndpointResolver
-import com.laserpurrrsue.app.device.http.AimRequest
 import com.laserpurrrsue.app.device.http.JoystickRequest
+import com.laserpurrrsue.app.device.http.PathPoint
+import com.laserpurrrsue.app.device.http.PathRequest
 import com.laserpurrrsue.app.device.http.PiHttpClient
 import com.laserpurrrsue.app.pairing.PairedPi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,7 +92,6 @@ fun ControlScreen(
         return
     }
 
-    // Start polling the Pi for the true laser status
     LaunchedEffect(pairedPi, currentEndpoints) {
         while (isActive) {
             runCatching {
@@ -101,8 +103,7 @@ fun ControlScreen(
                     laserOn = response.laser_on
                 }
             }.onFailure { error ->
-                // ADD THIS LINE TO SEE THE ERROR IN LOGCAT:
-                android.util.Log.e("LaserSync", "Polling failed: ${error.message}")
+                Log.e("LaserSync", "Polling failed: ${error.message}")
             }
 
             delay(2000L)
@@ -161,25 +162,62 @@ private fun LandscapeControlView(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var lastDirectionLabel by remember { mutableStateOf("Center") }
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
-    var lastDragSendMs by remember { mutableLongStateOf(0L) }
+    var replayJob by remember { mutableStateOf<Job?>(null) }
 
     var isSnapshotFlashing by remember { mutableStateOf(false) }
     val snapshotTint by animateColorAsState(
         targetValue = if (isSnapshotFlashing) Color.Red else Color.White,
-        label = "SnapshotFlash"
+        label = "SnapshotFlashLandscape"
     )
 
-    // Animated color transition for the Laser button
     val laserTint by animateColorAsState(
         targetValue = if (laserOn) Color.Red else Color.DarkGray,
-        label = "LaserTint"
+        label = "LaserTintLandscape"
     )
 
-    Scaffold(
-        containerColor = Color.Black,
-    ) { pad ->
+    fun stopReplay() {
+        replayJob?.cancel()
+        replayJob = null
+    }
+
+    fun startReplay(points: List<PathPoint>) {
+        stopReplay()
+        if (points.size < 2) return
+
+        replayJob = scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    http.path(
+                        endpoints.controlBaseUrl,
+                        pairedPi,
+                        PathRequest(
+                            points = points,
+                            speed = speed
+                        )
+                    )
+                }
+            }.onFailure { error ->
+                Log.e("DragPath", "Path playback failed: ${error.message}")
+            }
+
+            replayJob = null
+        }
+    }
+
+    LaunchedEffect(dragMode) {
+        if (!dragMode) {
+            stopReplay()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopReplay()
+        }
+    }
+
+    Scaffold(containerColor = Color.Black) { pad ->
         Box(
             modifier = Modifier
                 .padding(pad)
@@ -200,25 +238,11 @@ private fun LandscapeControlView(
 
             DragControlOverlay(
                 enabled = dragMode,
-                onPoint = { x, y ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastDragSendMs < 50L) return@DragControlOverlay
-                    lastDragSendMs = now
-                    scope.launch {
-                        runCatching {
-                            withContext(Dispatchers.IO) {
-                                http.aim(
-                                    endpoints.controlBaseUrl,
-                                    pairedPi,
-                                    AimRequest(x = x, y = y, speed = speed)
-                                )
-                            }
-                        }
-                    }
+                onPoint = { _, _ ->
+                    // No live movement while drawing.
                 },
-
-                onPathComplete = { _ ->
-                    // no-op for normal drag mode for now
+                onPathComplete = { points ->
+                    startReplay(points)
                 }
             )
 
@@ -237,13 +261,7 @@ private fun LandscapeControlView(
                         delay(150L)
                         isSnapshotFlashing = false
 
-                        // snackbarHostState.showSnackbar("Capturing frame...")
-                        val success = takeRtspSnapshot(context, endpoints.rtspUrl)
-                        if (success) {
-                            // snackbarHostState.showSnackbar("Snapshot saved to gallery")
-                        } else {
-                            // snackbarHostState.showSnackbar("Failed to grab video frame")
-                        }
+                        takeRtspSnapshot(context, endpoints.rtspUrl)
                     }
                 }) {
                     Icon(
@@ -264,17 +282,12 @@ private fun LandscapeControlView(
                                 }
                             }.onSuccess { response ->
                                 onLaserChange(response.laser_on)
-                                // snackbarHostState.showSnackbar(
-                                //     if (response.laser_on) "Laser ON" else "Laser OFF"
-                                // )
-                            }.onFailure {
-                                // snackbarHostState.showSnackbar("Laser request failed")
+                            }.onFailure { error ->
+                                Log.e("LaserControl", "Laser request failed: ${error.message}")
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = laserTint // Applies the animated tint
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = laserTint),
                     modifier = Modifier.width(56.dp)
                 ) {
                     Text("L", color = Color.White)
@@ -293,14 +306,9 @@ private fun LandscapeControlView(
                                 }
                             }
                         }.onSuccess {
-                            val newState = !isRecording
-                            onRecordingChange(newState)
-                            // snackbarHostState.showSnackbar(
-                            //     if (newState) "Recording started"
-                            //     else "Recording saved to phone"
-                            // )
-                        }.onFailure {
-                            // snackbarHostState.showSnackbar("Recording request failed")
+                            onRecordingChange(!isRecording)
+                        }.onFailure { error ->
+                            Log.e("Recording", "Recording request failed: ${error.message}")
                         }
                     }
                 }) {
@@ -314,7 +322,11 @@ private fun LandscapeControlView(
 
                 Spacer(Modifier.height(18.dp))
 
-                TextButton(onClick = { onDragModeChange(!dragMode) }) {
+                TextButton(onClick = {
+                    val newMode = !dragMode
+                    if (!newMode) stopReplay()
+                    onDragModeChange(newMode)
+                }) {
                     Text(
                         if (dragMode) "Drag ON" else "Drag OFF",
                         color = if (dragMode) Color(0xFF3FA6FF) else Color.White
@@ -377,7 +389,7 @@ private fun PortraitTapoStyleView(
     val scope = rememberCoroutineScope()
 
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
-    var lastDragSendMs by remember { mutableLongStateOf(0L) }
+    var replayJob by remember { mutableStateOf<Job?>(null) }
 
     val bg = Color(0xFF111111)
     val panel = Color(0xFF1E1E1E)
@@ -393,11 +405,51 @@ private fun PortraitTapoStyleView(
         label = "SnapshotFlashPortrait"
     )
 
-    // Animated color transition for the Laser button
     val laserTint by animateColorAsState(
         targetValue = if (laserOn) Color.Red else text,
         label = "LaserTintPortrait"
     )
+
+    fun stopReplay() {
+        replayJob?.cancel()
+        replayJob = null
+    }
+
+    fun startReplay(points: List<PathPoint>) {
+        stopReplay()
+        if (points.size < 2) return
+
+        replayJob = scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    http.path(
+                        endpoints.controlBaseUrl,
+                        pairedPi,
+                        PathRequest(
+                            points = points,
+                            speed = speed
+                        )
+                    )
+                }
+            }.onFailure { error ->
+                Log.e("DragPath", "Path playback failed: ${error.message}")
+            }
+
+            replayJob = null
+        }
+    }
+
+    LaunchedEffect(dragMode) {
+        if (!dragMode) {
+            stopReplay()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopReplay()
+        }
+    }
 
     Scaffold(
         containerColor = bg,
@@ -439,25 +491,11 @@ private fun PortraitTapoStyleView(
 
                 DragControlOverlay(
                     enabled = dragMode,
-                    onPoint = { x, y ->
-                        val now = System.currentTimeMillis()
-                        if (now - lastDragSendMs < 50L) return@DragControlOverlay
-                        lastDragSendMs = now
-
-                        scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    http.aim(
-                                        endpoints.controlBaseUrl,
-                                        pairedPi,
-                                        AimRequest(x = x, y = y, speed = speed)
-                                    )
-                                }
-                            }
-                        }
+                    onPoint = { _, _ ->
+                        // No live movement while drawing.
                     },
-                    onPathComplete = { _ ->
-                        // no-op for normal drag mode for now
+                    onPathComplete = { points ->
+                        startReplay(points)
                     }
                 )
             }
@@ -476,18 +514,14 @@ private fun PortraitTapoStyleView(
                         delay(150L)
                         isSnapshotFlashing = false
 
-                        // snackbarHostState.showSnackbar("Capturing frame...")
-
-                        val success = takeRtspSnapshot(context, endpoints.rtspUrl)
-
-                        if (success) {
-                            // snackbarHostState.showSnackbar("Snapshot saved to gallery")
-                        } else {
-                            // snackbarHostState.showSnackbar("Failed to grab video frame")
-                        }
+                        takeRtspSnapshot(context, endpoints.rtspUrl)
                     }
                 }) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = "Snapshot", tint = snapshotTint)
+                    Icon(
+                        Icons.Filled.CameraAlt,
+                        contentDescription = "Snapshot",
+                        tint = snapshotTint
+                    )
                 }
 
                 IconButton(onClick = {
@@ -498,17 +532,14 @@ private fun PortraitTapoStyleView(
                             }
                         }.onSuccess { response ->
                             onLaserChange(response.laser_on)
-                            // snackbarHostState.showSnackbar(
-                            //     if (response.laser_on) "Laser ON" else "Laser OFF"
-                            // )
-                        }.onFailure {
-                            // snackbarHostState.showSnackbar("Laser request failed")
+                        }.onFailure { error ->
+                            Log.e("LaserControl", "Laser request failed: ${error.message}")
                         }
                     }
                 }) {
                     Text(
                         "L",
-                        color = laserTint, // Applies the animated tint
+                        color = laserTint,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -524,23 +555,21 @@ private fun PortraitTapoStyleView(
                                 }
                             }
                         }.onSuccess {
-                            val newState = !isRecording
-                            onRecordingChange(newState)
-
-                            // snackbarHostState.showSnackbar(
-                            //     if (newState) "Recording started" else "Recording saved to phone"
-                            // )
-                        }.onFailure {
-                            // snackbarHostState.showSnackbar("Recording request failed")
+                            onRecordingChange(!isRecording)
+                        }.onFailure { error ->
+                            Log.e("Recording", "Recording request failed: ${error.message}")
                         }
                     }
                 }) {
                     val tint = if (isRecording) Color(0xFFFF5252) else text
-                    Icon(Icons.Filled.Videocam, contentDescription = "Record", tint = tint)
+                    Icon(
+                        Icons.Filled.Videocam,
+                        contentDescription = "Record",
+                        tint = tint
+                    )
                 }
             }
 
-            // Direct Navigation instead of Tabs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -549,9 +578,10 @@ private fun PortraitTapoStyleView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Toggles the Pan & Tilt menu open/closed
                 TextButton(
-                    onClick = { activePanel = if (activePanel == "Pan & Tilt") null else "Pan & Tilt" },
+                    onClick = {
+                        activePanel = if (activePanel == "Pan & Tilt") null else "Pan & Tilt"
+                    },
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = if (activePanel == "Pan & Tilt") blue else Color.Gray
                     )
@@ -559,7 +589,6 @@ private fun PortraitTapoStyleView(
                     Text("Pan & Tilt")
                 }
 
-                // Goes directly to the gallery screen
                 TextButton(
                     onClick = onOpenRecordings,
                     colors = ButtonDefaults.textButtonColors(contentColor = Color.Gray)
@@ -617,13 +646,17 @@ private fun PortraitTapoStyleView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AssistChip(
-                                onClick = { onDragModeChange(false) },
+                                onClick = {
+                                    stopReplay()
+                                    onDragModeChange(false)
+                                },
                                 label = { Text("Joystick") },
                                 colors = AssistChipDefaults.assistChipColors(
                                     containerColor = if (!dragMode) blue else Color.DarkGray,
                                     labelColor = Color.White
                                 )
                             )
+
                             AssistChip(
                                 onClick = { onDragModeChange(true) },
                                 label = { Text("Drag") },
