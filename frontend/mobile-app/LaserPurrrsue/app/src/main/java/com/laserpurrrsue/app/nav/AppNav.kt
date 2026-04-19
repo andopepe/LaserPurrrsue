@@ -56,25 +56,17 @@ fun AppNav() {
                     if (ok) {
                         auth.setLoggedIn(true)
                         val next = if (piStore.load() != null) Routes.HOME else Routes.PAIR
-                        navController.navigate(next) {
-                            popUpTo(Routes.LOGIN) { inclusive = true }
-                        }
+                        navController.navigate(next) { popUpTo(Routes.LOGIN) { inclusive = true } }
                     }
                     ok
                 },
-                onGoToSignUp = {
-                    navController.navigate(Routes.SIGNUP)
-                },
-                onForgotPassword = {
-                    navController.navigate(Routes.FORGOT_PASSWORD)
-                }
+                onGoToSignUp = { navController.navigate(Routes.SIGNUP) },
+                onForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) }
             )
         }
 
         composable(Routes.FORGOT_PASSWORD) {
-            ForgotPasswordScreen(
-                onBack = { navController.popBackStack() }
-            )
+            ForgotPasswordScreen(onBack = { navController.popBackStack() })
         }
 
         composable(Routes.SIGNUP) {
@@ -82,22 +74,16 @@ fun AppNav() {
                 onSubmit = { email, password ->
                     auth.saveUser(email, password)
                     auth.setLoggedIn(true)
-                    navController.navigate(Routes.PAIR) {
-                        popUpTo(Routes.SIGNUP) { inclusive = true }
-                    }
+                    navController.navigate(Routes.PAIR) { popUpTo(Routes.SIGNUP) { inclusive = true } }
                 },
-                onAlreadyHaveAccount = {
-                    navController.popBackStack()
-                }
+                onAlreadyHaveAccount = { navController.popBackStack() }
             )
         }
 
         composable(Routes.PAIR) {
             PairDeviceScreen(
                 onPaired = {
-                    navController.navigate(Routes.HOME) {
-                        popUpTo(Routes.PAIR) { inclusive = true }
-                    }
+                    navController.navigate(Routes.HOME) { popUpTo(Routes.PAIR) { inclusive = true } }
                 }
             )
         }
@@ -105,43 +91,37 @@ fun AppNav() {
         composable(Routes.HOME) {
             HomeDashboardScreen(
                 pairedPi = piStore.load(),
-                onOpenControl = {
-                    navController.navigate(Routes.CONTROL)
-                },
-                onEditDevice = {
-                    navController.navigate(Routes.PAIR)
-                },
+                onOpenControl = { navController.navigate(Routes.CONTROL) },
+                onEditDevice = { navController.navigate(Routes.PAIR) },
                 onLogout = {
                     auth.logout()
                     piStore.clear()
-                    navController.navigate(Routes.LOGIN) {
-                        popUpTo(Routes.HOME) { inclusive = true }
-                    }
+                    navController.navigate(Routes.LOGIN) { popUpTo(Routes.HOME) { inclusive = true } }
                 }
             )
         }
 
-        // --- UPDATED CONTROL ROUTE ---
         composable(Routes.CONTROL) { backStackEntry ->
-            // Grab the String ID (Do NOT remove it immediately so it survives recomposition!)
-            val playPatternId = backStackEntry.savedStateHandle.get<String>("play_pattern_id")
+            // Grab the Playlist Data
+            val playQueueIds = backStackEntry.savedStateHandle.get<ArrayList<String>>("queue_ids")
+            val playQueueLoop = backStackEntry.savedStateHandle.get<Boolean>("queue_loop") ?: false
+            val playQueueShuffle = backStackEntry.savedStateHandle.get<Boolean>("queue_shuffle") ?: false
 
             ControlScreen(
                 pairedPi = piStore.load(),
-                initialPatternId = playPatternId, // Passing the String ID here
+                queueIds = playQueueIds,
+                queueLoop = playQueueLoop,
+                queueShuffle = playQueueShuffle,
                 onBack = {
-                    // Clear it when leaving
-                    backStackEntry.savedStateHandle.remove<String>("play_pattern_id")
+                    backStackEntry.savedStateHandle.remove<ArrayList<String>>("queue_ids")
                     navController.popBackStack()
                 },
                 onOpenRecordings = {
-                    // Clear it when leaving
-                    backStackEntry.savedStateHandle.remove<String>("play_pattern_id")
+                    backStackEntry.savedStateHandle.remove<ArrayList<String>>("queue_ids")
                     navController.navigate(Routes.RECORDINGS)
                 },
                 onOpenSavedPatterns = {
-                    // Clear it when leaving
-                    backStackEntry.savedStateHandle.remove<String>("play_pattern_id")
+                    backStackEntry.savedStateHandle.remove<ArrayList<String>>("queue_ids")
                     navController.navigate(Routes.SAVED_PATTERNS)
                 }
             )
@@ -152,32 +132,25 @@ fun AppNav() {
             var mediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
 
             LaunchedEffect(Unit) {
-                withContext(Dispatchers.IO) {
-                    mediaList = getDeviceMedia(context)
-                }
+                withContext(Dispatchers.IO) { mediaList = getDeviceMedia(context) }
             }
 
             RecordingsScreen(
                 mediaItems = mediaList,
-                onBack = {
-                    navController.popBackStack()
-                }
+                onBack = { navController.popBackStack() }
             )
         }
 
-        // --- SAVED PATTERNS ROUTE ---
         composable(Routes.SAVED_PATTERNS) {
             SavedPatternsScreen(
-                onBack = {
-                    navController.popBackStack()
-                },
-                onPatternSelected = { patternId -> // This now receives the String ID
-                    // Set the pattern ID onto the ControlScreen's saved state
-                    navController.previousBackStackEntry
-                        ?.savedStateHandle
-                        ?.set("play_pattern_id", patternId)
-
-                    // Pop back to ControlScreen
+                onBack = { navController.popBackStack() },
+                onPlayQueue = { ids, loop, shuffle ->
+                    // Set all three parameters onto the ControlScreen's saved state
+                    navController.previousBackStackEntry?.savedStateHandle?.apply {
+                        set("queue_ids", ArrayList(ids)) // Use ArrayList to ensure safe passing
+                        set("queue_loop", loop)
+                        set("queue_shuffle", shuffle)
+                    }
                     navController.popBackStack()
                 }
             )

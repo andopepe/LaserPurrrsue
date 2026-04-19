@@ -4,10 +4,12 @@ import android.content.res.Configuration
 import android.util.Log
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.*
@@ -40,7 +42,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ControlScreen(
     pairedPi: PairedPi?,
-    initialPatternId: String? = null, // MATCHES APPNAV EXACTLY
+    queueIds: List<String>? = null,
+    queueLoop: Boolean = false,
+    queueShuffle: Boolean = false,
     onBack: () -> Unit,
     onOpenRecordings: () -> Unit,
     onOpenSavedPatterns: () -> Unit
@@ -113,6 +117,7 @@ fun ControlScreen(
 
             runCatching {
                 withContext(Dispatchers.IO) {
+                    // Make sure your http client has this getAiModeStatus function defined!
                     http.getAiModeStatus(currentEndpoints.controlBaseUrl, pairedPi)
                 }
             }.onSuccess { response ->
@@ -142,7 +147,9 @@ fun ControlScreen(
             onDragModeChange = { dragMode = it },
             aiMode = aiMode,
             onAiModeChange = { aiMode = it },
-            initialPatternId = initialPatternId
+            queueIds = queueIds,
+            queueLoop = queueLoop,
+            queueShuffle = queueShuffle
         )
     } else {
         PortraitTapoStyleView(
@@ -163,7 +170,9 @@ fun ControlScreen(
             onBack = onBack,
             onOpenRecordings = onOpenRecordings,
             onOpenSavedPatterns = onOpenSavedPatterns,
-            initialPatternId = initialPatternId
+            queueIds = queueIds,
+            queueLoop = queueLoop,
+            queueShuffle = queueShuffle
         )
     }
 }
@@ -183,7 +192,9 @@ private fun LandscapeControlView(
     onDragModeChange: (Boolean) -> Unit,
     aiMode: Boolean,
     onAiModeChange: (Boolean) -> Unit,
-    initialPatternId: String?
+    queueIds: List<String>?,
+    queueLoop: Boolean,
+    queueShuffle: Boolean
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -196,6 +207,12 @@ private fun LandscapeControlView(
     var showSaveDialog by remember { mutableStateOf(false) }
     var pendingPoints by remember { mutableStateOf<List<PathPoint>>(emptyList()) }
     var patternName by remember { mutableStateOf("") }
+
+    // Playback State Overlay Variables
+    var isPlayingQueue by remember { mutableStateOf(false) }
+    var currentPatternIndex by remember { mutableIntStateOf(0) }
+    var totalPatterns by remember { mutableIntStateOf(0) }
+    var isLoopingActive by remember { mutableStateOf(false) }
 
     var isSnapshotFlashing by remember { mutableStateOf(false) }
     val snapshotTint by animateColorAsState(
@@ -211,31 +228,7 @@ private fun LandscapeControlView(
     fun stopReplay() {
         replayJob?.cancel()
         replayJob = null
-    }
-
-    fun playPathOnce(points: List<PathPoint>) {
-        stopReplay()
-        if (points.size < 2) return
-
-        replayJob = scope.launch {
-            while (isActive) {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        http.path(
-                            endpoints.controlBaseUrl,
-                            pairedPi,
-                            PathRequest(
-                                points = points,
-                                speed = speed
-                            )
-                        )
-                    }
-                }.onFailure { error ->
-                    Log.e("DragPath", "Path playback failed: ${error.message}")
-                }
-                delay(1000L)
-            }
-        }
+        isPlayingQueue = false // Hides the overlay
     }
 
     fun setAiMode(enabled: Boolean) {
@@ -261,47 +254,78 @@ private fun LandscapeControlView(
         }
     }
 
-    fun startManualDragMode() {
+    fun startReplay(queue: List<List<PathPoint>>, loop: Boolean, shuffle: Boolean) {
         stopReplay()
+        if (queue.isEmpty()) return
 
         if (aiMode) {
-            setAiMode(false)
+            setAiMode(false) // Safely turn off AI mode if user hits play
         }
 
+        totalPatterns = queue.size
+        isLoopingActive = loop
+        isPlayingQueue = true
+
+        replayJob = scope.launch {
+            var activeQueue = queue
+            if (shuffle) {
+                activeQueue = activeQueue.shuffled()
+            }
+
+            try {
+                do {
+                    for ((index, points) in activeQueue.withIndex()) {
+                        if (!isActive) break
+                        currentPatternIndex = index + 1 // Update Overlay State
+
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                http.path(
+                                    endpoints.controlBaseUrl,
+                                    pairedPi,
+                                    PathRequest(points = points, speed = speed)
+                                )
+                            }
+                        }.onFailure { error ->
+                            Log.e("DragPath", "Path playback failed: ${error.message}")
+                        }
+                        delay(1000L)
+                    }
+                } while (loop && isActive)
+            } finally {
+                // Ensure overlay hides if it naturally finishes playing
+                isPlayingQueue = false
+            }
+        }
+    }
+
+    fun startManualDragMode() {
+        stopReplay()
+        if (aiMode) setAiMode(false)
         onDragModeChange(true)
     }
 
     fun startJoystickMode() {
         stopReplay()
-
-        if (aiMode) {
-            setAiMode(false)
-        }
-
+        if (aiMode) setAiMode(false)
         onDragModeChange(false)
     }
 
-    LaunchedEffect(initialPatternId) {
-        if (!initialPatternId.isNullOrBlank()) {
-            val patternToPlay = patternStorage.getPatterns().find { it.id == initialPatternId }
+    LaunchedEffect(queueIds) {
+        if (!queueIds.isNullOrEmpty()) {
+            val loadedPatterns = queueIds.mapNotNull { id ->
+                patternStorage.getPatterns().find { it.id == id }?.points
+            }.filter { it.size >= 2 }
 
-            if (patternToPlay != null && patternToPlay.points.size >= 2) {
-                stopReplay()
-                onDragModeChange(false)
-
-                if (aiMode) {
-                    setAiMode(false)
-                }
-
-                playPathOnce(patternToPlay.points)
+            if (loadedPatterns.isNotEmpty()) {
+                if (dragMode) onDragModeChange(false)
+                startReplay(loadedPatterns, loop = queueLoop, shuffle = queueShuffle)
             }
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            stopReplay()
-        }
+        onDispose { stopReplay() }
     }
 
     Scaffold(containerColor = Color.Black) { pad ->
@@ -327,11 +351,46 @@ private fun LandscapeControlView(
                 enabled = dragMode,
                 onPoint = { _, _ -> },
                 onPathComplete = { points ->
-                    playPathOnce(points)
+                    startReplay(listOf(points), loop = true, shuffle = false)
                     pendingPoints = points
                     showSaveDialog = true
                 }
             )
+
+            // PLAYBACK OVERLAY UI
+            if (isPlayingQueue) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .background(Color(0xAA000000), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isLoopingActive) "Looping: $currentPatternIndex / $totalPatterns" else "Playing: $currentPatternIndex / $totalPatterns",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x55FFFFFF))
+                            .clickable { stopReplay() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Stop Playback",
+                            tint = Color(0xFFFF5252),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -347,7 +406,6 @@ private fun LandscapeControlView(
                         isSnapshotFlashing = true
                         delay(150L)
                         isSnapshotFlashing = false
-
                         takeRtspSnapshot(context, endpoints.rtspUrl)
                     }
                 }) {
@@ -411,7 +469,6 @@ private fun LandscapeControlView(
 
                 TextButton(onClick = {
                     val newMode = !dragMode
-
                     if (newMode) {
                         startManualDragMode()
                     } else {
@@ -485,7 +542,6 @@ private fun LandscapeControlView(
                                     SavedPattern(name = patternName, points = pendingPoints)
                                 )
                             }
-
                             showSaveDialog = false
                             patternName = ""
                             pendingPoints = emptyList()
@@ -528,7 +584,9 @@ private fun PortraitTapoStyleView(
     onBack: () -> Unit,
     onOpenRecordings: () -> Unit,
     onOpenSavedPatterns: () -> Unit,
-    initialPatternId: String?
+    queueIds: List<String>?,
+    queueLoop: Boolean,
+    queueShuffle: Boolean
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -537,6 +595,12 @@ private fun PortraitTapoStyleView(
 
     var lastJoystickSendMs by remember { mutableLongStateOf(0L) }
     var replayJob by remember { mutableStateOf<Job?>(null) }
+
+    // Playback State Overlay Variables
+    var isPlayingQueue by remember { mutableStateOf(false) }
+    var currentPatternIndex by remember { mutableIntStateOf(0) }
+    var totalPatterns by remember { mutableIntStateOf(0) }
+    var isLoopingActive by remember { mutableStateOf(false) }
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var pendingPoints by remember { mutableStateOf<List<PathPoint>>(emptyList()) }
@@ -565,31 +629,7 @@ private fun PortraitTapoStyleView(
     fun stopReplay() {
         replayJob?.cancel()
         replayJob = null
-    }
-
-    fun playPathOnce(points: List<PathPoint>) {
-        stopReplay()
-        if (points.size < 2) return
-
-        replayJob = scope.launch {
-            while (isActive) {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        http.path(
-                            endpoints.controlBaseUrl,
-                            pairedPi,
-                            PathRequest(
-                                points = points,
-                                speed = speed
-                            )
-                        )
-                    }
-                }.onFailure { error ->
-                    Log.e("DragPath", "Path playback failed: ${error.message}")
-                }
-                delay(1000L)
-            }
-        }
+        isPlayingQueue = false // Hides the overlay
     }
 
     fun setAiMode(enabled: Boolean) {
@@ -615,47 +655,78 @@ private fun PortraitTapoStyleView(
         }
     }
 
-    fun startManualDragMode() {
+    fun startReplay(queue: List<List<PathPoint>>, loop: Boolean, shuffle: Boolean) {
         stopReplay()
+        if (queue.isEmpty()) return
 
         if (aiMode) {
-            setAiMode(false)
+            setAiMode(false) // Safely turn off AI mode if user hits play
         }
 
+        totalPatterns = queue.size
+        isLoopingActive = loop
+        isPlayingQueue = true
+
+        replayJob = scope.launch {
+            var activeQueue = queue
+            if (shuffle) {
+                activeQueue = activeQueue.shuffled()
+            }
+
+            try {
+                do {
+                    for ((index, points) in activeQueue.withIndex()) {
+                        if (!isActive) break
+                        currentPatternIndex = index + 1 // Update Overlay State
+
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                http.path(
+                                    endpoints.controlBaseUrl,
+                                    pairedPi,
+                                    PathRequest(points = points, speed = speed)
+                                )
+                            }
+                        }.onFailure { error ->
+                            Log.e("DragPath", "Path playback failed: ${error.message}")
+                        }
+                        delay(1000L)
+                    }
+                } while (loop && isActive)
+            } finally {
+                // Ensure overlay hides if it naturally finishes playing
+                isPlayingQueue = false
+            }
+        }
+    }
+
+    fun startManualDragMode() {
+        stopReplay()
+        if (aiMode) setAiMode(false)
         onDragModeChange(true)
     }
 
     fun startJoystickMode() {
         stopReplay()
-
-        if (aiMode) {
-            setAiMode(false)
-        }
-
+        if (aiMode) setAiMode(false)
         onDragModeChange(false)
     }
 
-    LaunchedEffect(initialPatternId) {
-        if (!initialPatternId.isNullOrBlank()) {
-            val patternToPlay = patternStorage.getPatterns().find { it.id == initialPatternId }
+    LaunchedEffect(queueIds) {
+        if (!queueIds.isNullOrEmpty()) {
+            val loadedPatterns = queueIds.mapNotNull { id ->
+                patternStorage.getPatterns().find { it.id == id }?.points
+            }.filter { it.size >= 2 }
 
-            if (patternToPlay != null && patternToPlay.points.size >= 2) {
-                stopReplay()
-                onDragModeChange(false)
-
-                if (aiMode) {
-                    setAiMode(false)
-                }
-
-                playPathOnce(patternToPlay.points)
+            if (loadedPatterns.isNotEmpty()) {
+                if (dragMode) onDragModeChange(false)
+                startReplay(loadedPatterns, loop = queueLoop, shuffle = queueShuffle)
             }
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            stopReplay()
-        }
+        onDispose { stopReplay() }
     }
 
     Scaffold(
@@ -700,11 +771,46 @@ private fun PortraitTapoStyleView(
                     enabled = dragMode,
                     onPoint = { _, _ -> },
                     onPathComplete = { points ->
-                        playPathOnce(points)
+                        startReplay(listOf(points), loop = true, shuffle = false)
                         pendingPoints = points
                         showSaveDialog = true
                     }
                 )
+
+                // PLAYBACK OVERLAY UI
+                if (isPlayingQueue) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .background(Color(0xAA000000), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isLoopingActive) "Looping: $currentPatternIndex / $totalPatterns" else "Playing: $currentPatternIndex / $totalPatterns",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x55FFFFFF))
+                                .clickable { stopReplay() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Stop Playback",
+                                tint = Color(0xFFFF5252),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
@@ -743,11 +849,7 @@ private fun PortraitTapoStyleView(
                         }
                     }
                 }) {
-                    Text(
-                        "L",
-                        color = laserTint,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("L", color = laserTint, fontWeight = FontWeight.Bold)
                 }
 
                 IconButton(onClick = {
@@ -842,11 +944,7 @@ private fun PortraitTapoStyleView(
                         IconButton(onClick = {
                             onOpenSavedPatterns()
                         }) {
-                            Icon(
-                                Icons.Filled.Gesture,
-                                contentDescription = "Saved Patterns",
-                                tint = Color.Gray
-                            )
+                            Icon(Icons.Filled.Gesture, contentDescription = "Saved Patterns", tint = Color.Gray)
                         }
                     }
 
@@ -858,9 +956,7 @@ private fun PortraitTapoStyleView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AssistChip(
-                                onClick = {
-                                    startJoystickMode()
-                                },
+                                onClick = { startJoystickMode() },
                                 label = { Text("Joystick") },
                                 colors = AssistChipDefaults.assistChipColors(
                                     containerColor = if (!dragMode && !aiMode) blue else Color.DarkGray,
@@ -869,9 +965,7 @@ private fun PortraitTapoStyleView(
                             )
 
                             AssistChip(
-                                onClick = {
-                                    startManualDragMode()
-                                },
+                                onClick = { startManualDragMode() },
                                 label = { Text("Drag") },
                                 colors = AssistChipDefaults.assistChipColors(
                                     containerColor = if (dragMode) blue else Color.DarkGray,
@@ -880,9 +974,7 @@ private fun PortraitTapoStyleView(
                             )
 
                             AssistChip(
-                                onClick = {
-                                    setAiMode(!aiMode)
-                                },
+                                onClick = { setAiMode(!aiMode) },
                                 label = { Text("AI") },
                                 colors = AssistChipDefaults.assistChipColors(
                                     containerColor = if (aiMode) green else Color.DarkGray,
@@ -969,7 +1061,6 @@ private fun PortraitTapoStyleView(
                                 SavedPattern(name = patternName, points = pendingPoints)
                             )
                         }
-
                         showSaveDialog = false
                         patternName = ""
                         pendingPoints = emptyList()
