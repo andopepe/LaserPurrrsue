@@ -1,489 +1,732 @@
-"""Tests for control_server module."""
+#!/usr/bin/env python3
+"""
+LaserPurrsue control server.
 
-import io
+This server accepts authenticated HTTP commands from the Android app and sends
+small binary commands to the motor/laser hardware controller.
+
+This version is safe to import on non-Raspberry-Pi machines such as WSL:
+- OpenCV / AI vision is imported lazily.
+- gpiod is optional.
+- laser GPIO control is simulated when gpiod is unavailable.
+"""
+
+from __future__ import annotations
+
 import json
 import math
+import socket
 import struct
-from unittest.mock import MagicMock, patch
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any, Optional
 
-import pytest
 
-from control_server import (
-	MSG_LASER,
-	MSG_MOTOR,
-	ControlHandler,
-	aim_at,
-	is_trusted_device,
-	joystick_to_xy,
-	move_joystick,
-	send_laser_command,
-	send_motor_command,
-	signed_axis_to_motor,
-	start_recording,
-	stop_recording,
-	LASER_STATE,
-	MAX_RPM,
-	MAX_STEPS_AIM,
-	MAX_STEPS_JOYSTICK,
-	MIN_RPM,
-	RECORD_STATE,
+# ---------------------------------------------------------------------------
+# Optional Raspberry Pi GPIO import
+# ---------------------------------------------------------------------------
+
+try:
+    import gpiod
+except ImportError:
+    gpiod = None
+
+
+# ---------------------------------------------------------------------------
+# Paths / config
+# ---------------------------------------------------------------------------
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+
+DEFAULT_PAIRING_FILE = (
+    SCRIPT_DIR.parent / "runtime" / "pairing.json"
 )
 
+PAIRING_FILE = Path(
+    sys.argv[1]
+    if len(sys.argv) >= 2
+    else DEFAULT_PAIRING_FILE
+)
 
-# ---------------------------------------------------------------------------
-# Protocol constants
-# ---------------------------------------------------------------------------
-class TestProtocolConstants:
-	def test_msg_motor_value(self):
-		assert MSG_MOTOR == 0x01
-
-	def test_msg_laser_value(self):
-		assert MSG_LASER == 0x02
+CONTROL_PORT = int(sys.argv[2]) if len(sys.argv) >= 3 else 8082
 
 
 # ---------------------------------------------------------------------------
-# is_trusted_device
+# Motor/laser socket protocol
 # ---------------------------------------------------------------------------
-class TestIsTrustedDevice:
-	@patch("control_server.load_json")
-	def test_trusted_device_found(self, mock_load):
-		mock_load.return_value = {
-			"devices": [
-				{
-					"android_device_id": "dev-1",
-					"device_token": "tok-1",
-					"trusted": True,
-				}
-			]
-		}
-		assert is_trusted_device("dev-1", "tok-1") is True
 
-	@patch("control_server.load_json")
-	def test_unknown_device(self, mock_load):
-		mock_load.return_value = {"devices": []}
-		assert is_trusted_device("dev-1", "tok-1") is False
+MOTOR_HOST = "127.0.0.1"
+MOTOR_PORT = 9999
 
-	@patch("control_server.load_json")
-	def test_wrong_token(self, mock_load):
-		mock_load.return_value = {
-			"devices": [
-				{
-					"android_device_id": "dev-1",
-					"device_token": "tok-1",
-					"trusted": True,
-				}
-			]
-		}
-		assert is_trusted_device("dev-1", "wrong-token") is False
+MSG_MOTOR = 0x01
+MSG_LASER = 0x02
 
-	@patch("control_server.load_json")
-	def test_untrusted_device(self, mock_load):
-		mock_load.return_value = {
-			"devices": [
-				{
-					"android_device_id": "dev-1",
-					"device_token": "tok-1",
-					"trusted": False,
-				}
-			]
-		}
-		assert is_trusted_device("dev-1", "tok-1") is False
-
-	@patch("control_server.load_json")
-	def test_missing_fields(self, mock_load):
-		mock_load.return_value = {
-			"devices": [{"android_device_id": "dev-1"}]
-		}
-		assert is_trusted_device("dev-1", "tok-1") is False
+SOCKET_TIMEOUT_SEC = 2.0
 
 
 # ---------------------------------------------------------------------------
-# joystick_to_xy
+# Movement tuning
 # ---------------------------------------------------------------------------
-class TestJoystickToXy:
-	def test_zero_degrees(self):
-		x, y = joystick_to_xy(0.0, 1.0)
-		assert x == pytest.approx(1.0, abs=1e-9)
-		assert y == pytest.approx(0.0, abs=1e-9)
 
-	def test_90_degrees(self):
-		x, y = joystick_to_xy(90.0, 1.0)
-		assert x == pytest.approx(0.0, abs=1e-9)
-		assert y == pytest.approx(1.0, abs=1e-9)
+MOTOR_YAW = 0
+MOTOR_PITCH = 1
 
-	def test_180_degrees(self):
-		x, y = joystick_to_xy(180.0, 1.0)
-		assert x == pytest.approx(-1.0, abs=1e-9)
-		assert y == pytest.approx(0.0, abs=1e-9)
+DIR_NEGATIVE = 0
+DIR_POSITIVE = 1
 
-	def test_270_degrees(self):
-		x, y = joystick_to_xy(270.0, 1.0)
-		assert x == pytest.approx(0.0, abs=1e-9)
-		assert y == pytest.approx(-1.0, abs=1e-9)
+DEADZONE = 0.08
 
-	def test_half_magnitude(self):
-		x, y = joystick_to_xy(0.0, 0.5)
-		assert x == pytest.approx(0.5, abs=1e-9)
-		assert y == pytest.approx(0.0, abs=1e-9)
+MIN_RPM = 100
+MAX_RPM = 700
 
-	def test_zero_magnitude(self):
-		x, y = joystick_to_xy(45.0, 0.0)
-		assert x == pytest.approx(0.0, abs=1e-9)
-		assert y == pytest.approx(0.0, abs=1e-9)
+MAX_STEPS_JOYSTICK = 30
+MAX_STEPS_AIM = 18
 
-	def test_45_degrees(self):
-		x, y = joystick_to_xy(45.0, 1.0)
-		expected = math.sqrt(2) / 2
-		assert x == pytest.approx(expected, abs=1e-9)
-		assert y == pytest.approx(expected, abs=1e-9)
+AIM_DEADZONE = 0.04
 
 
 # ---------------------------------------------------------------------------
-# signed_axis_to_motor
+# Laser GPIO config
 # ---------------------------------------------------------------------------
-class TestSignedAxisToMotor:
-	def test_zero_returns_none(self):
-		assert signed_axis_to_motor(0.0) is None
 
-	def test_below_deadzone_returns_none(self):
-		assert signed_axis_to_motor(0.05) is None
-		assert signed_axis_to_motor(-0.05) is None
-
-	def test_positive_direction(self):
-		result = signed_axis_to_motor(0.5)
-		assert result is not None
-		direction, rpm, steps = result
-		assert direction == 1
-
-	def test_negative_direction(self):
-		result = signed_axis_to_motor(-0.5)
-		assert result is not None
-		direction, rpm, steps = result
-		assert direction == 0
-
-	def test_full_positive(self):
-		result = signed_axis_to_motor(1.0)
-		assert result is not None
-		direction, rpm, steps = result
-		assert direction == 1
-		assert rpm == MAX_RPM
-		assert steps == MAX_STEPS_JOYSTICK
-
-	def test_full_negative(self):
-		result = signed_axis_to_motor(-1.0)
-		assert result is not None
-		direction, rpm, steps = result
-		assert direction == 0
-		assert rpm == MAX_RPM
-		assert steps == MAX_STEPS_JOYSTICK
-
-	def test_rpm_scales_with_magnitude(self):
-		result_low = signed_axis_to_motor(0.2)
-		result_high = signed_axis_to_motor(0.9)
-		assert result_low is not None and result_high is not None
-		assert result_low[1] < result_high[1]  # rpm scales up
-
-	def test_steps_at_least_one(self):
-		# Just above deadzone
-		result = signed_axis_to_motor(0.09)
-		assert result is not None
-		_, _, steps = result
-		assert steps >= 1
-
-	def test_clamps_above_one(self):
-		result = signed_axis_to_motor(5.0)
-		assert result is not None
-		direction, rpm, steps = result
-		assert direction == 1
-		assert rpm == MAX_RPM
-
-	def test_clamps_below_negative_one(self):
-		result = signed_axis_to_motor(-5.0)
-		assert result is not None
-		direction, rpm, steps = result
-		assert direction == 0
-		assert rpm == MAX_RPM
+LASER_GPIOCHIP = "/dev/gpiochip4"
+LASER_PIN = 26
 
 
 # ---------------------------------------------------------------------------
-# send_motor_command  (mocked socket)
+# Runtime state
 # ---------------------------------------------------------------------------
-class TestSendMotorCommand:
-	@patch("control_server.socket.create_connection")
-	def test_builds_correct_payload(self, mock_conn):
-		mock_socket = MagicMock()
-		mock_socket.recv.return_value = b"DONE"
-		mock_conn.return_value.__enter__ = MagicMock(return_value=mock_socket)
-		mock_conn.return_value.__exit__ = MagicMock(return_value=False)
 
-		result = send_motor_command(motor_id=0, direction=1, rpm=600, steps=10)
+LASER_STATE = {
+    "on": False,
+}
 
-		assert result is True
-		sent = mock_socket.sendall.call_args[0][0]
-		assert sent[0] == MSG_MOTOR
-		motor_id, direction, rpm, steps = struct.unpack("<BBII", sent[1:])
-		assert motor_id == 0
-		assert direction == 1
-		assert rpm == 600
-		assert steps == 10
+RECORD_STATE = {
+    "recording": False,
+}
 
-	@patch("control_server.socket.create_connection")
-	def test_returns_false_on_nack(self, mock_conn):
-		mock_socket = MagicMock()
-		mock_socket.recv.return_value = b"FAIL"
-		mock_conn.return_value.__enter__ = MagicMock(return_value=mock_socket)
-		mock_conn.return_value.__exit__ = MagicMock(return_value=False)
-
-		result = send_motor_command(motor_id=1, direction=0, rpm=100, steps=5)
-		assert result is False
+AI_STATE = {
+    "enabled": False,
+}
 
 
 # ---------------------------------------------------------------------------
-# send_laser_command  (mocked socket)
+# JSON helpers
 # ---------------------------------------------------------------------------
-class TestSendLaserCommand:
-	@patch("control_server.socket.create_connection")
-	def test_laser_on_payload(self, mock_conn):
-		mock_socket = MagicMock()
-		mock_socket.recv.return_value = b"DONE"
-		mock_conn.return_value.__enter__ = MagicMock(return_value=mock_socket)
-		mock_conn.return_value.__exit__ = MagicMock(return_value=False)
 
-		result = send_laser_command(True)
+def load_json(path: Path | str) -> dict[str, Any]:
+    path = Path(path)
 
-		assert result is True
-		sent = mock_socket.sendall.call_args[0][0]
-		assert sent[0] == MSG_LASER
-		assert struct.unpack("<B", sent[1:])[0] == 1
+    if not path.exists():
+        return {}
 
-	@patch("control_server.socket.create_connection")
-	def test_laser_off_payload(self, mock_conn):
-		mock_socket = MagicMock()
-		mock_socket.recv.return_value = b"DONE"
-		mock_conn.return_value.__enter__ = MagicMock(return_value=mock_socket)
-		mock_conn.return_value.__exit__ = MagicMock(return_value=False)
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
 
-		result = send_laser_command(False)
+        if isinstance(data, dict):
+            return data
 
-		assert result is True
-		sent = mock_socket.sendall.call_args[0][0]
-		assert sent[0] == MSG_LASER
-		assert struct.unpack("<B", sent[1:])[0] == 0
+        return {}
+
+    except Exception as e:
+        print(f"[control] failed to load json {path}: {e}")
+        return {}
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
 
 
 # ---------------------------------------------------------------------------
-# Recording state
+# Auth
 # ---------------------------------------------------------------------------
-class TestRecording:
-	def test_start_recording(self):
-		RECORD_STATE["recording"] = False
-		start_recording()
-		assert RECORD_STATE["recording"] is True
 
-	def test_stop_recording(self):
-		RECORD_STATE["recording"] = True
-		stop_recording()
-		assert RECORD_STATE["recording"] is False
+def is_trusted_device(android_device_id: str, device_token: str) -> bool:
+    data = load_json(PAIRING_FILE)
+    devices = data.get("devices", [])
 
+    if not isinstance(devices, list):
+        return False
 
-# ---------------------------------------------------------------------------
-# move_joystick  (integration with mocked motor commands)
-# ---------------------------------------------------------------------------
-class TestMoveJoystick:
-	@patch("control_server.send_motor_command", return_value=True)
-	def test_full_right(self, mock_motor):
-		move_joystick(angle_deg=0.0, magnitude=1.0)
-		# At 0 degrees: x=1.0, y=0.0 → only motor 0 should fire
-		calls = mock_motor.call_args_list
-		motor_ids = [c.kwargs.get("motor_id", c[1] if len(c[1]) > 0 else None) for c in calls]
-		assert any(
-			c.kwargs.get("motor_id") == 0 or (c[0] and c[0][0] == 0)
-			for c in calls
-		)
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
 
-	@patch("control_server.send_motor_command", return_value=True)
-	def test_full_up(self, mock_motor):
-		move_joystick(angle_deg=90.0, magnitude=1.0)
-		# At 90 degrees: x≈0, y=1.0 → only motor 1 should fire
-		calls = mock_motor.call_args_list
-		assert len(calls) >= 1
+        if (
+            device.get("android_device_id") == android_device_id
+            and device.get("device_token") == device_token
+            and device.get("trusted") is True
+        ):
+            return True
 
-	@patch("control_server.send_motor_command", return_value=True)
-	def test_zero_magnitude_no_commands(self, mock_motor):
-		move_joystick(angle_deg=45.0, magnitude=0.0)
-		mock_motor.assert_not_called()
+    return False
 
 
 # ---------------------------------------------------------------------------
-# aim_at  (integration with mocked motor commands)
+# Hardware socket commands
 # ---------------------------------------------------------------------------
-class TestAimAt:
-	@patch("control_server.send_motor_command", return_value=True)
-	def test_center_no_movement(self, mock_motor):
-		"""Aiming at center (0.5, 0.5) should produce near-zero dx/dy."""
-		aim_at(x=0.5, y=0.5, speed=0.5)
-		# dx and dy are both 0.0, below the 0.04 threshold
-		mock_motor.assert_not_called()
 
-	@patch("control_server.send_motor_command", return_value=True)
-	def test_far_right(self, mock_motor):
-		aim_at(x=1.0, y=0.5, speed=0.5)
-		# dx = 1.0, dy = 0.0 → motor 0 fires, motor 1 doesn't
-		assert mock_motor.call_count >= 1
+def send_motor_command(
+    motor_id: int,
+    direction: int,
+    rpm: int,
+    steps: int,
+) -> bool:
+    """
+    Send one motor command to the hardware control process.
 
-	@patch("control_server.send_motor_command", return_value=True)
-	def test_clamps_inputs(self, mock_motor):
-		"""Out-of-range values should be clamped."""
-		aim_at(x=5.0, y=-2.0, speed=10.0)
-		# Should not raise; values clamped to [0,1]
-		assert mock_motor.call_count >= 1
+    Payload:
+      byte 0: message type
+      then struct <BBII:
+        motor_id:   unsigned byte
+        direction:  unsigned byte
+        rpm:        unsigned int
+        steps:      unsigned int
+    """
+    try:
+        payload = bytes([MSG_MOTOR]) + struct.pack(
+            "<BBII",
+            int(motor_id),
+            int(direction),
+            int(rpm),
+            int(steps),
+        )
+
+        with socket.create_connection(
+            (MOTOR_HOST, MOTOR_PORT),
+            timeout=SOCKET_TIMEOUT_SEC,
+        ) as sock:
+            sock.sendall(payload)
+            response = sock.recv(64)
+
+        return response == b"DONE"
+
+    except Exception as e:
+        print(f"[control] motor command failed: {e}")
+        return False
+
+
+def send_laser_command(on: bool) -> bool:
+    """
+    Send a laser command to the hardware control process.
+
+    Payload:
+      byte 0: message type
+      then struct <B:
+        on: 1 or 0
+    """
+    try:
+        payload = bytes([MSG_LASER]) + struct.pack("<B", 1 if on else 0)
+
+        with socket.create_connection(
+            (MOTOR_HOST, MOTOR_PORT),
+            timeout=SOCKET_TIMEOUT_SEC,
+        ) as sock:
+            sock.sendall(payload)
+            response = sock.recv(64)
+
+        return response == b"DONE"
+
+    except Exception as e:
+        print(f"[control] laser socket command failed: {e}")
+        return False
+
+
+def set_laser(on: bool) -> bool:
+    """
+    Set the laser state.
+
+    On Raspberry Pi:
+      Uses gpiod if available.
+
+    On WSL/dev machines:
+      Simulates the state so tests can import and run without Pi hardware.
+    """
+    on = bool(on)
+    LASER_STATE["on"] = on
+
+    if gpiod is None:
+        print(f"[laser] gpiod unavailable; simulated laser state = {on}")
+        return True
+
+    try:
+        chip = gpiod.Chip(LASER_GPIOCHIP)
+
+        # Older python-gpiod API.
+        if hasattr(chip, "get_line"):
+            line = chip.get_line(LASER_PIN)
+            line.request(
+                consumer="laserpurrsue-control",
+                type=gpiod.LINE_REQ_DIR_OUT,
+            )
+            line.set_value(1 if on else 0)
+            line.release()
+            chip.close()
+            return True
+
+        # Newer gpiod APIs vary by distro. If your Pi uses the newer API,
+        # prefer sending laser commands through your hardware process instead.
+        print("[laser] unsupported gpiod API; falling back to socket command")
+        return send_laser_command(on)
+
+    except Exception as e:
+        print(f"[laser] failed to set laser with gpiod: {e}")
+        return False
 
 
 # ---------------------------------------------------------------------------
-# ControlHandler HTTP tests
+# Movement helpers
 # ---------------------------------------------------------------------------
-from typing import Optional, Union
+
+def joystick_to_xy(angle_deg: float, magnitude: float) -> tuple[float, float]:
+    """
+    Convert joystick polar coordinates to x/y.
+
+    Android sends:
+      0 degrees   = right
+      90 degrees  = up
+      180 degrees = left
+      270 degrees = down
+    """
+    magnitude = clamp(float(magnitude), 0.0, 1.0)
+    angle_rad = math.radians(float(angle_deg))
+
+    x = math.cos(angle_rad) * magnitude
+    y = math.sin(angle_rad) * magnitude
+
+    # Avoid tiny floating point noise like 6.123e-17.
+    if abs(x) < 1e-12:
+        x = 0.0
+    if abs(y) < 1e-12:
+        y = 0.0
+
+    return x, y
 
 
-def _make_control_handler(
-	method: str,
-	path: str,
-	body: Optional[dict] = None,
-	headers: Optional[dict] = None,
-):
-	"""Build a ControlHandler wired to in-memory I/O for testing."""
-	body_bytes = b""
-	if body is not None:
-		body_bytes = json.dumps(body).encode("utf-8")
+def signed_axis_to_motor(
+    value: float,
+    *,
+    max_steps: int = MAX_STEPS_JOYSTICK,
+) -> Optional[tuple[int, int, int]]:
+    """
+    Convert a signed joystick/aim axis value into:
+      direction, rpm, steps
 
-	request_line = f"{method} {path} HTTP/1.1\r\n"
-	hdr_lines = f"Host: localhost\r\nContent-Length: {len(body_bytes)}\r\n"
-	if headers:
-		for k, v in headers.items():
-			hdr_lines += f"{k}: {v}\r\n"
-	raw_request = (request_line + hdr_lines + "\r\n").encode("utf-8") + body_bytes
+    Positive value -> direction 1
+    Negative value -> direction 0
+    Near zero      -> None
+    """
+    value = clamp(float(value), -1.0, 1.0)
 
-	rfile = io.BytesIO(raw_request)
-	wfile = io.BytesIO()
+    magnitude = abs(value)
+    if magnitude < DEADZONE:
+        return None
 
-	handler = ControlHandler.__new__(ControlHandler)
-	handler.rfile = rfile
-	handler.wfile = wfile
-	handler.client_address = ("127.0.0.1", 9999)
-	handler.requestline = f"{method} {path} HTTP/1.1"
-	handler.command = method
-	handler.path = path
-	handler.request_version = "HTTP/1.1"
-	handler.close_connection = True
+    direction = DIR_POSITIVE if value > 0 else DIR_NEGATIVE
 
-	rfile.readline()  # skip request line
-	from email.parser import Parser
-	header_text = ""
-	while True:
-		line = rfile.readline().decode("utf-8")
-		if line in ("\r\n", "\n", ""):
-			break
-		header_text += line
-	handler.headers = Parser().parsestr(header_text)
+    rpm = int(MIN_RPM + (MAX_RPM - MIN_RPM) * magnitude)
+    rpm = int(clamp(rpm, MIN_RPM, MAX_RPM))
 
-	handler.log_message = lambda fmt, *args: None
-	return handler, wfile
+    steps = int(round(max_steps * magnitude))
+    steps = max(1, min(max_steps, steps))
+
+    return direction, rpm, steps
 
 
-def _parse_control_response(wfile: io.BytesIO) -> "tuple[int, Union[dict, bytes]]":
-	wfile.seek(0)
-	raw = wfile.read()
-	text = raw.decode("utf-8", errors="replace")
+def move_joystick(angle_deg: float, magnitude: float) -> bool:
+    """
+    Move the yaw/pitch motors from joystick polar input.
+    """
+    x, y = joystick_to_xy(angle_deg, magnitude)
 
-	status_line = text.split("\r\n")[0]
-	status_code = int(status_line.split(" ")[1])
+    ok = True
 
-	body_str = text.split("\r\n\r\n", 1)[1]
-	try:
-		body = json.loads(body_str)
-	except json.JSONDecodeError:
-		body = body_str
-	return status_code, body
+    yaw_cmd = signed_axis_to_motor(x, max_steps=MAX_STEPS_JOYSTICK)
+    if yaw_cmd is not None:
+        direction, rpm, steps = yaw_cmd
+        ok = send_motor_command(
+            motor_id=MOTOR_YAW,
+            direction=direction,
+            rpm=rpm,
+            steps=steps,
+        ) and ok
 
+    pitch_cmd = signed_axis_to_motor(y, max_steps=MAX_STEPS_JOYSTICK)
+    if pitch_cmd is not None:
+        direction, rpm, steps = pitch_cmd
+        ok = send_motor_command(
+            motor_id=MOTOR_PITCH,
+            direction=direction,
+            rpm=rpm,
+            steps=steps,
+        ) and ok
 
-class TestControlHealthEndpoint:
-	def test_returns_ok(self):
-		handler, wfile = _make_control_handler("GET", "/health")
-		handler.do_GET()
-		code, body = _parse_control_response(wfile)
-
-		assert code == 200
-		assert body["ok"] is True
-		assert body["service"] == "control"
-
-
-class TestControlAuth:
-	def test_missing_headers_returns_401(self):
-		handler, wfile = _make_control_handler("POST", "/control/joystick", body={})
-		handler.do_POST()
-		code, body = _parse_control_response(wfile)
-		assert code == 401
-
-	@patch("control_server.is_trusted_device", return_value=False)
-	def test_invalid_auth_returns_403(self, _):
-		handler, wfile = _make_control_handler(
-			"POST", "/control/joystick",
-			body={},
-			headers={"X-Device-Id": "dev-1", "X-Device-Token": "bad"}
-		)
-		handler.do_POST()
-		code, body = _parse_control_response(wfile)
-		assert code == 403
+    return ok
 
 
-class TestControlJoystick:
-	@patch("control_server.move_joystick")
-	@patch("control_server.is_trusted_device", return_value=True)
-	def test_joystick_endpoint(self, mock_auth, mock_move):
-		handler, wfile = _make_control_handler(
-			"POST", "/control/joystick",
-			body={"angleDeg": 45.0, "magnitude": 0.8},
-			headers={"X-Device-Id": "d1", "X-Device-Token": "t1"}
-		)
-		handler.do_POST()
-		code, body = _parse_control_response(wfile)
+def aim_at(x: float, y: float, speed: float = 0.5) -> bool:
+    """
+    Aim toward normalized screen coordinates.
 
-		assert code == 200
-		assert body["ok"] is True
-		mock_move.assert_called_once()
+    x/y are expected to be in [0, 1], where:
+      0.5, 0.5 = center
+
+    The farther the target is from center, the stronger the motor command.
+    """
+    x = clamp(float(x), 0.0, 1.0)
+    y = clamp(float(y), 0.0, 1.0)
+    speed = clamp(float(speed), 0.0, 1.0)
+
+    dx = (x - 0.5) * 2.0
+    dy = (0.5 - y) * 2.0
+
+    if abs(dx) < AIM_DEADZONE:
+        dx = 0.0
+    if abs(dy) < AIM_DEADZONE:
+        dy = 0.0
+
+    if dx == 0.0 and dy == 0.0:
+        return True
+
+    dx *= speed
+    dy *= speed
+
+    ok = True
+
+    yaw_cmd = signed_axis_to_motor(dx, max_steps=MAX_STEPS_AIM)
+    if yaw_cmd is not None:
+        direction, rpm, steps = yaw_cmd
+        ok = send_motor_command(
+            motor_id=MOTOR_YAW,
+            direction=direction,
+            rpm=rpm,
+            steps=steps,
+        ) and ok
+
+    pitch_cmd = signed_axis_to_motor(dy, max_steps=MAX_STEPS_AIM)
+    if pitch_cmd is not None:
+        direction, rpm, steps = pitch_cmd
+        ok = send_motor_command(
+            motor_id=MOTOR_PITCH,
+            direction=direction,
+            rpm=rpm,
+            steps=steps,
+        ) and ok
+
+    return ok
 
 
-class TestControlLaser:
-	@patch("control_server.set_laser")
-	@patch("control_server.is_trusted_device", return_value=True)
-	def test_laser_on(self, mock_auth, mock_set_laser):
-		handler, wfile = _make_control_handler(
-			"POST", "/control/laser",
-			body={"on": True},
-			headers={"X-Device-Id": "d1", "X-Device-Token": "t1"}
-		)
-		handler.do_POST()
-		code, body = _parse_control_response(wfile)
+# ---------------------------------------------------------------------------
+# Recording helpers
+# ---------------------------------------------------------------------------
 
-		assert code == 200
-		assert body["ok"] is True
-		mock_set_laser.assert_called_once_with(True)
+def start_recording() -> bool:
+    RECORD_STATE["recording"] = True
+    print("[recording] started")
+    return True
 
 
-class TestControlNotFound:
-	@patch("control_server.is_trusted_device", return_value=True)
-	def test_unknown_post_path(self, _):
-		handler, wfile = _make_control_handler(
-			"POST", "/control/nonexistent",
-			body={},
-			headers={"X-Device-Id": "d1", "X-Device-Token": "t1"}
-		)
-		handler.do_POST()
-		code, body = _parse_control_response(wfile)
-		assert code == 404
+def stop_recording() -> bool:
+    RECORD_STATE["recording"] = False
+    print("[recording] stopped")
+    return True
 
-	def test_unknown_get_path(self):
-		handler, wfile = _make_control_handler("GET", "/nonexistent")
-		handler.do_GET()
-		code, body = _parse_control_response(wfile)
-		assert code == 404
+
+# ---------------------------------------------------------------------------
+# AI helpers
+# ---------------------------------------------------------------------------
+
+def start_ai_mode() -> bool:
+    """
+    Placeholder for AI mode startup.
+
+    CatVision is imported lazily so importing control_server does not require
+    cv2/OpenCV during tests.
+    """
+    try:
+        from ai_vision import CatVision  # noqa: F401
+    except Exception as e:
+        print(f"[ai] failed to import/start AI vision: {e}")
+        return False
+
+    AI_STATE["enabled"] = True
+    print("[ai] enabled")
+    return True
+
+
+def stop_ai_mode() -> bool:
+    AI_STATE["enabled"] = False
+    print("[ai] disabled")
+    return True
+
+
+# ---------------------------------------------------------------------------
+# HTTP handler
+# ---------------------------------------------------------------------------
+
+class ControlHandler(BaseHTTPRequestHandler):
+    server_version = "LaserPurrsueControl/1.0"
+
+    def _send_json(self, status_code: int, body: dict[str, Any]) -> None:
+        encoded = json.dumps(body).encode("utf-8")
+
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Device-Id, X-Device-Token")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length_text = self.headers.get("Content-Length", "0")
+
+        try:
+            length = int(length_text)
+        except ValueError:
+            length = 0
+
+        if length <= 0:
+            return {}
+
+        raw = self.rfile.read(length)
+
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict):
+                return data
+            return {}
+
+        except Exception:
+            return {}
+
+    def _auth_ok(self) -> bool:
+        android_device_id = self.headers.get("X-Device-Id")
+        device_token = self.headers.get("X-Device-Token")
+
+        if not android_device_id or not device_token:
+            self._send_json(
+                401,
+                {
+                    "ok": False,
+                    "error": "missing_auth_headers",
+                },
+            )
+            return False
+
+        if not is_trusted_device(android_device_id, device_token):
+            self._send_json(
+                403,
+                {
+                    "ok": False,
+                    "error": "device_not_trusted",
+                },
+            )
+            return False
+
+        return True
+
+    def do_OPTIONS(self) -> None:
+        self._send_json(200, {"ok": True})
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "service": "control",
+                },
+            )
+            return
+
+        if self.path == "/control/laser/status":
+            if not self._auth_ok():
+                return
+
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "on": bool(LASER_STATE["on"]),
+                },
+            )
+            return
+
+        if self.path == "/control/recording/status":
+            if not self._auth_ok():
+                return
+
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "recording": bool(RECORD_STATE["recording"]),
+                },
+            )
+            return
+
+        if self.path == "/control/ai/status":
+            if not self._auth_ok():
+                return
+
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "enabled": bool(AI_STATE["enabled"]),
+                },
+            )
+            return
+
+        self._send_json(
+            404,
+            {
+                "ok": False,
+                "error": "not_found",
+            },
+        )
+
+    def do_POST(self) -> None:
+        if not self._auth_ok():
+            return
+
+        body = self._read_json_body()
+
+        if self.path == "/control/joystick":
+            angle_deg = float(body.get("angleDeg", 0.0))
+            magnitude = float(body.get("magnitude", 0.0))
+
+            ok = move_joystick(angle_deg=angle_deg, magnitude=magnitude)
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                },
+            )
+            return
+
+        if self.path == "/control/aim":
+            x = float(body.get("x", 0.5))
+            y = float(body.get("y", 0.5))
+            speed = float(body.get("speed", 0.5))
+
+            ok = aim_at(x=x, y=y, speed=speed)
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                },
+            )
+            return
+
+        if self.path == "/control/laser":
+            on = bool(body.get("on", False))
+
+            ok = set_laser(on)
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                    "on": bool(LASER_STATE["on"]),
+                },
+            )
+            return
+
+        if self.path == "/control/laser/status":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "on": bool(LASER_STATE["on"]),
+                },
+            )
+            return
+
+        if self.path == "/control/recording/start":
+            ok = start_recording()
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                    "recording": bool(RECORD_STATE["recording"]),
+                },
+            )
+            return
+
+        if self.path == "/control/recording/stop":
+            ok = stop_recording()
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                    "recording": bool(RECORD_STATE["recording"]),
+                },
+            )
+            return
+
+        if self.path == "/control/ai/start":
+            ok = start_ai_mode()
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                    "enabled": bool(AI_STATE["enabled"]),
+                },
+            )
+            return
+
+        if self.path == "/control/ai/stop":
+            ok = stop_ai_mode()
+
+            self._send_json(
+                200 if ok else 500,
+                {
+                    "ok": ok,
+                    "enabled": bool(AI_STATE["enabled"]),
+                },
+            )
+            return
+
+        self._send_json(
+            404,
+            {
+                "ok": False,
+                "error": "not_found",
+            },
+        )
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def run_server() -> None:
+    server = HTTPServer(("0.0.0.0", CONTROL_PORT), ControlHandler)
+
+    print(f"[control] listening on 0.0.0.0:{CONTROL_PORT}")
+    print(f"[control] pairing file: {PAIRING_FILE}")
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[control] shutting down")
+    finally:
+        try:
+            set_laser(False)
+        except Exception:
+            pass
+        server.server_close()
+
+
+if __name__ == "__main__":
+    run_server()

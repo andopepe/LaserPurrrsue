@@ -1,0 +1,75 @@
+###############################################
+# MediaMTX minimal config for Raspberry Pi camera
+
+logLevel: info
+
+###############################################
+# RTSP server
+rtsp: true
+rtspAddress: :8554
+
+###############################################
+# HLS server (browser fallback)
+hls: true
+hlsAddress: :8888
+
+###############################################
+# WebRTC server (best browser latency)
+
+
+webrtc: true
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcAdditionalHosts:
+  - 100.91.162.42
+
+
+
+
+###############################################
+# Default path settings
+pathDefaults:
+  sourceOnDemand: true
+
+###############################################
+# Camera stream
+paths:
+  cam:
+    source: rpiCamera
+
+    # resolution
+    rpiCameraWidth: 1280
+    rpiCameraHeight: 720
+
+    # framerate
+    rpiCameraFPS: 30
+
+    # bitrate
+    rpiCameraBitrate: 4000000
+
+    # autofocus
+    rpiCameraAfMode: continuous
+
+    # enable timestamp overlay
+    rpiCameraTextOverlayEnable: true
+    rpiCameraTextOverlay: '%Y-%m-%d %H:%M:%S'
+
+
+
+
+    rpiCameraHFlip: true
+
+
+
+
+
+
+    rpiCameraVFlip: true
+
+
+
+
+
+    # enable HDR if using Camera Module 3
+    rpiCameraHDR: false
