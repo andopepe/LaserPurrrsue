@@ -25,6 +25,7 @@ class CatVision:
         self.latest_detections = []
         self.latest_ai_target = None
         self.latest_ai_safe_box = None
+        self.latest_laser_center = None
 
         self.running = False
         self.thread = None
@@ -90,7 +91,7 @@ class CatVision:
 
             return self.latest_frame.copy()
 
-    def set_ai_debug_target(self, target_pixel=None, safe_box=None):
+    def set_ai_debug_target(self, target_pixel=None, safe_box=None, laser_center=None):
         """
         Stores the AI controller's chosen target so the debug stream can draw it.
 
@@ -99,21 +100,25 @@ class CatVision:
 
         safe_box:
             (x1, y1, x2, y2) padded no-laser zone or None
+
+        laser_center:
+            (x, y) where the laser is assumed to currently be aimed.
         """
         with self.lock:
             self.latest_ai_target = target_pixel
             self.latest_ai_safe_box = safe_box
+            self.latest_laser_center = laser_center
 
     def detect_cats(self, frame):
         """
-        Returns boxes that should be treated as cat/animal safety zones.
+        Returns boxes that should be treated as safety zones.
 
         YOLO sometimes labels a partially visible cat head/ears as "bird",
-        so for now we treat both "cat" and "bird" as cat-like.
+        so for now we treat "cat", "bird", and "person" as cat-like safety zones.
         """
         detections = self.detect_objects(frame)
 
-        cat_like_classes = {"cat", "bird"}
+        cat_like_classes = {"cat", "bird", "person", "dog"}
 
         cat_like = [
             detection
@@ -189,8 +194,9 @@ class CatVision:
             detections = list(self.latest_detections)
             ai_target = self.latest_ai_target
             ai_safe_box = self.latest_ai_safe_box
+            laser_center = self.latest_laser_center
 
-        cat_like_classes = {"cat", "bird"}
+        cat_like_classes = {"cat", "bird", "person"}
 
         # Draw all YOLO detections.
         # Cat-like detections get thicker boxes because those are used as safety zones.
@@ -249,6 +255,29 @@ class CatVision:
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.65,
                 (0, 165, 255),
+                2,
+                cv2.LINE_AA,
+            )
+
+        # Draw where the laser is assumed to currently be aimed.
+        if laser_center is not None:
+            lx, ly = laser_center
+            lx = int(lx)
+            ly = int(ly)
+
+            cv2.circle(frame, (lx, ly), 8, (255, 255, 0), -1)
+            cv2.circle(frame, (lx, ly), 16, (255, 255, 0), 2)
+
+            cv2.line(frame, (lx - 20, ly), (lx + 20, ly), (255, 255, 0), 2)
+            cv2.line(frame, (lx, ly - 20), (lx, ly + 20), (255, 255, 0), 2)
+
+            cv2.putText(
+                frame,
+                "LASER CENTER",
+                (lx + 14, max(20, ly - 14)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.65,
+                (255, 255, 0),
                 2,
                 cv2.LINE_AA,
             )
