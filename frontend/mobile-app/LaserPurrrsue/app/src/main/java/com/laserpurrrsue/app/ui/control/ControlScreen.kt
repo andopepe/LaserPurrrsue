@@ -307,12 +307,6 @@ private fun LandscapeControlView(
         onDragModeChange(true)
     }
 
-    fun startJoystickMode() {
-        stopReplay()
-        if (aiMode) setAiMode(false)
-        onDragModeChange(false)
-    }
-
     LaunchedEffect(queueIds) {
         if (!queueIds.isNullOrEmpty()) {
             val loadedPatterns = queueIds.mapNotNull { id ->
