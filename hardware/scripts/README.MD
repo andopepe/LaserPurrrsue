@@ -1,0 +1,1 @@
+These files need to be put on the reasperry pi

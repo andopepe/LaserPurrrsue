@@ -12,10 +12,8 @@ One repository for the full system:
 - `frontend/` user facing apps (web, mobile, desktop)
 - `backend/` API, database, services, deployment
 - `hardware/` BOM, CAD, electrical, firmware
-- `shared/` API contracts and cross component shared definitions
 - `docs/` architecture and documentation
 - `deliverables/` class submissions and presentations
-- `scripts/` convenience scripts to run and build
 - `.github/` CI workflows and templates
 
 ## Quick start

@@ -7,8 +7,7 @@ This folder contains everything needed to build and reproduce the physical syste
 - `bom/` bill of materials and vendors
 - `cad/` CAD exports and drawings
 - `electrical/` schematics, wiring, pinouts, power budget
-- `firmware/` microcontroller or device code
-- `test-rigs/` calibration scripts, test setups
+- `scripts/` microcontroller and device code
 
 ## Rules
 
