@@ -3,26 +3,30 @@ package com.laserpurrrsue.app.pairing
 import android.content.Context
 import com.google.gson.Gson
 
+/**
+ * Per-user PiStore.
+ *
+ * Each account's paired Pi is stored under a key that includes the user's email,
+ * so logging in with a different account shows that account's paired device — not
+ * whatever was paired most recently.
+ */
 class PiStore(context: Context) {
     private val prefs = context.getSharedPreferences("pi_store", Context.MODE_PRIVATE)
     private val gson = Gson()
 
-    fun save(pi: PairedPi) {
-        prefs.edit()
-            .putString(KEY_PAIRED_PI, gson.toJson(pi))
-            .apply()
+    // Build a prefs key that is scoped to this specific user.
+    private fun key(email: String) = "paired_pi:${email.trim().lowercase()}"
+
+    fun save(email: String, pi: PairedPi) {
+        prefs.edit().putString(key(email), gson.toJson(pi)).apply()
     }
 
-    fun load(): PairedPi? {
-        val json = prefs.getString(KEY_PAIRED_PI, null) ?: return null
+    fun load(email: String): PairedPi? {
+        val json = prefs.getString(key(email), null) ?: return null
         return runCatching { gson.fromJson(json, PairedPi::class.java) }.getOrNull()
     }
 
-    fun clear() {
-        prefs.edit().remove(KEY_PAIRED_PI).apply()
-    }
-
-    companion object {
-        private const val KEY_PAIRED_PI = "paired_pi"
+    fun clear(email: String) {
+        prefs.edit().remove(key(email)).apply()
     }
 }

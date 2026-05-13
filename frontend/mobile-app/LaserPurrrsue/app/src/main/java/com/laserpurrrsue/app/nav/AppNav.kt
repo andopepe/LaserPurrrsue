@@ -39,9 +39,10 @@ fun AppNav() {
     val auth = remember { AuthStore(ctx) }
     val piStore = remember { PiStore(ctx) }
 
+    // Determine start destination based on session state.
     val start = when {
         !auth.isLoggedIn() -> Routes.LOGIN
-        piStore.load() == null -> Routes.PAIR
+        piStore.load(auth.currentEmail()!!) == null -> Routes.PAIR
         else -> Routes.HOME
     }
 
@@ -54,8 +55,10 @@ fun AppNav() {
                 onLogin = { email, password ->
                     val ok = auth.validate(email, password)
                     if (ok) {
-                        auth.setLoggedIn(true)
-                        val next = if (piStore.load() != null) Routes.HOME else Routes.PAIR
+                        // Start session for THIS specific account.
+                        auth.setLoggedIn(email)
+                        // Check whether this account has a paired Pi.
+                        val next = if (piStore.load(email) != null) Routes.HOME else Routes.PAIR
                         navController.navigate(next) { popUpTo(Routes.LOGIN) { inclusive = true } }
                     }
                     ok
@@ -73,7 +76,7 @@ fun AppNav() {
             SignUpScreen(
                 onSubmit = { email, password ->
                     auth.saveUser(email, password)
-                    auth.setLoggedIn(true)
+                    auth.setLoggedIn(email)
                     navController.navigate(Routes.PAIR) { popUpTo(Routes.SIGNUP) { inclusive = true } }
                 },
                 onAlreadyHaveAccount = { navController.popBackStack() }
@@ -81,34 +84,41 @@ fun AppNav() {
         }
 
         composable(Routes.PAIR) {
+            val email = auth.currentEmail() ?: ""
             PairDeviceScreen(
-                onPaired = {
+                existingPi = piStore.load(email),
+                onPaired = { pi ->
+                    // Save the paired Pi under the currently logged-in user's email.
+                    if (email.isNotBlank()) piStore.save(email, pi)
                     navController.navigate(Routes.HOME) { popUpTo(Routes.PAIR) { inclusive = true } }
                 }
             )
         }
 
         composable(Routes.HOME) {
+            val email = auth.currentEmail() ?: ""
             HomeDashboardScreen(
-                pairedPi = piStore.load(),
+                pairedPi = piStore.load(email),
                 onOpenControl = { navController.navigate(Routes.CONTROL) },
                 onEditDevice = { navController.navigate(Routes.PAIR) },
                 onLogout = {
+                    val loggedOutEmail = auth.currentEmail() ?: ""
                     auth.logout()
-                    piStore.clear()
+                    // Do NOT clear the Pi pairing on logout — the pairing belongs to
+                    // the account and should still be there when the user logs back in.
                     navController.navigate(Routes.LOGIN) { popUpTo(Routes.HOME) { inclusive = true } }
                 }
             )
         }
 
         composable(Routes.CONTROL) { backStackEntry ->
-            // Grab the Playlist Data
             val playQueueIds = backStackEntry.savedStateHandle.get<ArrayList<String>>("queue_ids")
             val playQueueLoop = backStackEntry.savedStateHandle.get<Boolean>("queue_loop") ?: false
             val playQueueShuffle = backStackEntry.savedStateHandle.get<Boolean>("queue_shuffle") ?: false
 
+            val email = auth.currentEmail() ?: ""
             ControlScreen(
-                pairedPi = piStore.load(),
+                pairedPi = piStore.load(email),
                 queueIds = playQueueIds,
                 queueLoop = playQueueLoop,
                 queueShuffle = playQueueShuffle,
@@ -145,9 +155,8 @@ fun AppNav() {
             SavedPatternsScreen(
                 onBack = { navController.popBackStack() },
                 onPlayQueue = { ids, loop, shuffle ->
-                    // Set all three parameters onto the ControlScreen's saved state
                     navController.previousBackStackEntry?.savedStateHandle?.apply {
-                        set("queue_ids", ArrayList(ids)) // Use ArrayList to ensure safe passing
+                        set("queue_ids", ArrayList(ids))
                         set("queue_loop", loop)
                         set("queue_shuffle", shuffle)
                     }

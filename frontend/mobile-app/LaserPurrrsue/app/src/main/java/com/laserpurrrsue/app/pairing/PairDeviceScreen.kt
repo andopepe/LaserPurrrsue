@@ -28,24 +28,33 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * PairDeviceScreen no longer owns the PiStore directly.
+ * It performs the pairing network handshake and returns the resulting [PairedPi]
+ * via [onPaired]. The caller (AppNav) is responsible for saving it under the
+ * correct user email.
+ *
+ * [existingPi] is passed in by AppNav so the screen can show a "already paired"
+ * hint without touching storage itself.
+ */
 @Composable
 fun PairDeviceScreen(
     modifier: Modifier = Modifier,
+    existingPi: PairedPi? = null,
     onPaired: (PairedPi) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val store = remember { PiStore(context) }
     val api = remember { PairingApi() }
 
     var piAddress by rememberSaveable { mutableStateOf("100.91.162.42:8081") }
     var isPairing by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Enter the Pi address. The app will fetch pairing info automatically.") }
-
-    LaunchedEffect(Unit) {
-        val saved = store.load()
-        if (saved != null) {
-            statusText = "A paired Pi is already saved."
-        }
+    var statusText by remember {
+        mutableStateOf(
+            if (existingPi != null)
+                "A paired Pi is already saved (${existingPi.piId}). You can re-pair below."
+            else
+                "Enter the Pi address. The app will fetch pairing info automatically."
+        )
     }
 
     Scaffold { pad ->
@@ -153,7 +162,7 @@ fun PairDeviceScreen(
                     deviceToken = response.device_token
                 )
 
-                store.save(pairedPi)
+                // Do NOT save here — the caller (AppNav) saves under the right user email.
                 statusText = "Paired successfully with ${response.pi_id}"
                 isPairing = false
                 onPaired(pairedPi)
